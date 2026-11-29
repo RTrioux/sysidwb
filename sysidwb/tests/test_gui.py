@@ -514,3 +514,111 @@ def test_context_menu_and_tool_strip(qt_app):
     assert strip is not None
     texts = {b.text() for b in strip.findChildren(QToolButton)}
     assert {"X+", "X−", "Y+", "Y−", "FitY", "Win"} <= texts
+
+
+def test_click_empty_area_deselects(qt_app):
+    """Clicking anywhere outside a window clears the selection."""
+    win = _make_window(qt_app)
+    win.resize(1300, 900)
+    win.show()
+    t = 1.7e9 + 300.0 * np.arange(120)
+    win.apply_import(ImportResult(
+        [TimeSeries("temp", t, 18 + 0.05 * np.arange(120), "°C")], None, "synthetic"))
+    QApplication.processEvents()
+    t0, t1 = t[0], t[-1]
+    span = t1 - t0
+    panel = win.stack.panels[0]
+    win.stack.set_x_range(t0, t1)
+    QApplication.processEvents()
+    win.model.add(t0 + 0.4 * span, t0 + 0.6 * span)
+    win.model.select(win.model.windows()[0].id)
+    assert win.model.selected() is not None
+    # single click (press+release without drag) on empty area
+    viewport = panel.widget.viewport()
+    x = _to_x(panel, t0 + 0.1 * span)
+    y = viewport.height() * 0.5
+    _send_mouse(viewport, x, y, QEvent.Type.MouseButtonPress)
+    _send_mouse(viewport, x, y, QEvent.Type.MouseButtonRelease)
+    QApplication.processEvents()
+    assert win.model.selected() is None
+
+
+def test_panel_add_remove_updates_dock(qt_app):
+    """Panel+ adds a panel reflected in the dock; Panel- removes it again."""
+    win = _make_window(qt_app)
+    win.apply_import(_mini_import())
+    assert len(win.stack.panels) == 3
+    assert "remove_panel" in win.act
+    n_before = win.series_dock._table.cellWidget(0, 2).count()
+    win._add_panel()
+    assert len(win.stack.panels) == 4
+    combo = win.series_dock._table.cellWidget(0, 2)
+    assert combo.count() == n_before + 1  # new panel index available
+    # remove the (empty) bottom panel
+    win._remove_panel()
+    assert len(win.stack.panels) == 3
+    assert win.series_dock._table.cellWidget(0, 2).count() == n_before
+    # removing a panel that hosts a series unplots it
+    removed_panel = win.stack.panels[-1]
+    assert "outdoor" in removed_panel.curves
+    win._remove_panel()
+    assert win.stack.panel_index("outdoor") is None
+    assert win._panels["outdoor"] is None
+    # the window regions stay consistent (one copy per panel)
+    t0 = win.series[0].t_start
+    span = win.series[0].t_end - t0
+    win.model.add(t0 + 0.2 * span, t0 + 0.6 * span)
+    wid = win.model.windows()[0].id
+    assert len(win.overlay._regions[wid]) == len(win.stack.panels)
+    win._remove_panel()
+    assert len(win.overlay._regions[wid]) == len(win.stack.panels)
+
+
+def test_select_tool_resizes_existing_window(qt_app):
+    """With the select tool on, pressing near an existing edge edits it."""
+    win = _make_window(qt_app)
+    win.resize(1300, 900)
+    win.show()
+    t = 1.7e9 + 300.0 * np.arange(120)
+    win.apply_import(ImportResult(
+        [TimeSeries("temp", t, 18 + 0.05 * np.arange(120), "°C")], None, "synthetic"))
+    QApplication.processEvents()
+    t0, t1 = t[0], t[-1]
+    span = t1 - t0
+    panel = win.stack.panels[0]
+    win.stack.set_x_range(t0, t1)
+    QApplication.processEvents()
+    win.model.add(t0 + 0.4 * span, t0 + 0.6 * span)
+    QApplication.processEvents()
+    w = win.model.windows()[0]
+    win.act["select_window"].setChecked(True)
+    # drag from just inside the right edge -> resize, not a new window
+    _drag(win, panel, _to_x(panel, w.end) - 4, _to_x(panel, w.end + 0.1 * span))
+    w2 = win.model.windows()[0]
+    assert len(win.model.windows()) == 1  # no extra window drawn
+    assert w2.end > w.end  # the edge was resized
+    win.act["select_window"].setChecked(False)
+
+
+def test_tool_button_stays_short_and_unchecks(qt_app):
+    """Strip labels keep their short form; clicking a checked tool unchecks it."""
+    from PyQt6.QtWidgets import QToolBar, QToolButton
+
+    win = _make_window(qt_app)
+    win.apply_import(_mini_import())
+    strip = win.centralWidget().findChild(QToolBar, "tools_strip")
+    buttons = {b.text(): b for b in strip.findChildren(QToolButton)}
+    zoom_btn = buttons["X+"]
+    # check via the button (as a user click would): label must stay "X+"
+    win.act["zoom_in"].setChecked(True)
+    assert zoom_btn.text() == "X+"
+    assert win.stack.panels[0].viewbox.zoom_mode is True
+    # triggering the checked action unchecks it (no exclusive QActionGroup)
+    win.act["zoom_in"].trigger()
+    assert win.act["zoom_in"].isChecked() is False
+    assert win.stack.panels[0].viewbox.zoom_mode is False
+    # checking one tool unchecks the other
+    win.act["select_window"].setChecked(True)
+    win.act["zoom_in"].setChecked(True)
+    assert win.act["select_window"].isChecked() is False
+    assert win.act["zoom_in"].isChecked() is True

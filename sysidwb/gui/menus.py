@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QAction, QActionGroup, QKeySequence, QShortcut
+from PyQt6.QtGui import QAction, QKeySequence, QShortcut
 from PyQt6.QtWidgets import QMenu, QMenuBar, QToolBar, QToolButton
 
 from sysidwb.core import preferences
@@ -51,6 +51,11 @@ def build_actions(win) -> dict[str, QAction]:
         win, "Add &plot panel", win._add_panel, shortcut="Ctrl+P",
         tooltip="Append a stacked plot panel",
     )
+    act["remove_panel"] = make_action(
+        win, "Remove plot &panel", win._remove_panel,
+        tooltip="Remove the bottom panel (its series are unplotted, "
+                "available again in the Panel column)",
+    )
     act["reset_zoom"] = make_action(
         win, "&Reset zoom", win._reset_zoom, shortcut="Ctrl+0",
         tooltip="Fit all series horizontally",
@@ -97,11 +102,20 @@ def build_actions(win) -> dict[str, QAction]:
     act["theme"].setChecked(preferences.current().theme == "dark")
     act["theme"].toggled.connect(win._toggle_theme)
     QShortcut(QKeySequence("Del"), win).activated.connect(win._remove_selected)
-    # the two tools are mutually exclusive; Esc always returns to pan
-    group = QActionGroup(win)
-    group.setExclusive(True)
-    group.addAction(act["select_window"])
-    group.addAction(act["zoom_in"])
+
+    # the two tools are mutually exclusive but each stays independently
+    # *uncheckable by clicking it again* (an exclusive QActionGroup would
+    # forbid that — clicking the checked tool would do nothing).
+    def _toggle_pair(name: str):
+        def handler(checked: bool) -> None:
+            if checked:
+                other = "zoom_in" if name == "select_window" else "select_window"
+                act[other].setChecked(False)
+
+        return handler
+
+    act["select_window"].toggled.connect(_toggle_pair("select_window"))
+    act["zoom_in"].toggled.connect(_toggle_pair("zoom_in"))
 
     def _esc_to_pan() -> None:
         act["select_window"].setChecked(False)
@@ -122,7 +136,7 @@ def build_actions(win) -> dict[str, QAction]:
         [
             act["select_window"], act["zoom_in"], act["zoom_out"],
             act["zoom_in_y"], act["zoom_out_y"], act["fit_y"],
-            act["reset_zoom"], act["add_panel"], act["theme"], "-",
+            act["reset_zoom"], act["add_panel"], act["remove_panel"], act["theme"], "-",
             *[win.docks[name].toggleViewAction() for name in win.docks],
         ],
     )
@@ -157,6 +171,7 @@ def build_tool_strip(win) -> QToolBar:
         ("FitY", win.act["fit_y"]),
         ("Fit", win.act["reset_zoom"]),
         ("Panel+", win.act["add_panel"]),
+        ("Panel−", win.act["remove_panel"]),
         ("Theme", win.act["theme"]),
     ]
     strip.addSeparator()
@@ -165,6 +180,9 @@ def build_tool_strip(win) -> QToolBar:
         button.setDefaultAction(action)
         button.setText(label)
         button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        # Qt re-syncs the button text from the action on state changes;
+        # re-apply the short strip label every time.
+        action.changed.connect(lambda a=action, b=button, lbl=label: b.setText(lbl))
         strip.addWidget(button)
     return strip
 

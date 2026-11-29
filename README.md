@@ -36,9 +36,12 @@ pandas-HDF5 import).
    - drag near a *window edge* (cursor ↔) resizes that boundary live — the
      grab zone is generous (~24 px, on **both sides** of the edge) and every
      panel follows the resize live; dragging **inside** a window pans the
-     signals (the window never moves); clicking a window selects it;
+     signals (the window never moves); clicking a window selects it,
+     clicking **outside** every window deselects it;
    - **Select window** tool (vertical strip, dock button next to "Add at
      view", `W`, or right-click): drag on the plots to select a new window;
+     the tool also respects window edges — press near an edge (cursor ↔)
+     to resize it instead of drawing a new window;
    - `Del` removes the selected window; overlapping/touching windows merge
      automatically; edits are undoable (`Ctrl+Z`/`Ctrl+Y`);
    - with no window, the whole loaded range is used.
@@ -48,7 +51,11 @@ pandas-HDF5 import).
      2× around the click; *X−*: 2× out around the view center;
    - *Y+ / Y−*: 2× in/out around each panel's vertical center; *FitY*:
      auto-fit Y; *Fit* (`Ctrl+0`): fit X to the data;
-   - **`Esc` always returns to pan**.
+   - tool buttons keep their short labels; clicking the active tool again
+     (or `Esc`) returns to pan;
+   - *Panel+ / Panel−* add/remove stacked panels — a removed panel's series
+     go back to "not plotted" (re-assign them in the *Panel* column of the
+     Signals & roles dock, which always lists every panel).
    Right-clicking a plot opens the project context menu (run identification,
    add/remove window, zoom tools, preferences) instead of pyqtgraph's menu.
 5. **Identification → Run identification** (`F5`): windows are cut and resampled

@@ -123,13 +123,22 @@ class WindowRegion(pg.LinearRegionItem):
         vb = self.getViewBox()
         return bool(getattr(vb, "select_mode", False) or getattr(vb, "zoom_mode", False))
 
+    def _select_tool_active(self) -> bool:
+        vb = self.getViewBox()
+        return bool(getattr(vb, "select_mode", False))
+
     def mouseDragEvent(self, ev):  # noqa: N802 (pyqtgraph API)
         if ev.button() != Qt.MouseButton.LeftButton:
             return super().mouseDragEvent(ev)
-        if self._tool_active():
-            return super().mouseDragEvent(ev)  # tools have priority over regions
         if ev.isStart():
             self._edge = self.edge_at(ev.buttonDownPos().x())
+        if self._tool_active():
+            # zoom wins everywhere; with the select tool, edges are still
+            # editable: pressing near an edge enters edit mode instead of
+            # drawing a new window.
+            if self._select_tool_active() and self._edge is not None:
+                return self._drag_edge(ev)
+            return super().mouseDragEvent(ev)
         if self._edge is not None:
             return self._drag_edge(ev)
         return self._pan(ev)  # interior: pan the signals, never draw/move
@@ -162,10 +171,14 @@ class WindowRegion(pg.LinearRegionItem):
         if ev.isExit():
             self._apply_cursor(None)
             return
-        if self._tool_active():
-            self._apply_cursor(None)  # the active tool keeps its own cursor
-            return
         edge = self.edge_at(ev.pos().x())
+        if self._tool_active():
+            # zoom keeps its cursor; the select tool still edits edges
+            if self._select_tool_active() and edge is not None:
+                self._apply_cursor(Qt.CursorShape.SizeHorCursor)
+            else:
+                self._apply_cursor(None)  # the active tool keeps its own cursor
+            return
         self._apply_cursor(Qt.CursorShape.SizeHorCursor if edge is not None else None)
         super().hoverEvent(ev)
 

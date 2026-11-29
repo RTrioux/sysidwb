@@ -91,6 +91,7 @@ class MainWindow(QMainWindow):
         self.window_dock.sig_remove_selected.connect(self._remove_selected)
         self.window_dock.sig_clear_all.connect(self.model.clear)
         self.window_dock.sig_zoom_to.connect(self.stack.set_x_range)
+        self.stack.sig_deselect.connect(lambda: self.model.select(None))
 
     def _build_actions(self) -> None:
         from sysidwb.gui.menus import build_actions
@@ -248,6 +249,19 @@ class MainWindow(QMainWindow):
     # --------------------------------------------------------------------- view
     def _add_panel(self) -> None:
         self.stack.add_panel(self.pre.timezone)
+        self.series_dock.set_panel_options(len(self.stack.panels), self._panels)
+
+    def _remove_panel(self) -> None:
+        """Remove the bottom panel; its series go back to "not plotted"."""
+        if not self.stack.panels:
+            self.status("No panel to remove.")
+            return
+        removed = self.stack.remove_last_panel()
+        for name in removed:
+            self._panels[name] = None
+        self.series_dock.set_panel_options(len(self.stack.panels), self._panels)
+        self.status(f"removed panel ({len(removed)} series unplotted — "
+                    "re-assign them in the Panel column)")
 
     def _reset_zoom(self) -> None:
         if self.series:

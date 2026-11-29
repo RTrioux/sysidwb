@@ -31,6 +31,7 @@ class PlotStack(QWidget):
     sig_draw_finished = pyqtSignal(float, float)
     sig_zoom_selected = pyqtSignal(float, float)
     sig_zoom_click = pyqtSignal(float)
+    sig_deselect = pyqtSignal()
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -69,9 +70,21 @@ class PlotStack(QWidget):
         vb.sig_draw_finished.connect(self.sig_draw_finished)
         vb.sig_zoom_selected.connect(self.sig_zoom_selected)
         vb.sig_zoom_click.connect(self.sig_zoom_click)
+        vb.sig_deselect.connect(self.sig_deselect)
         self._apply_modes(panel)
         self.panels_changed.emit()
         return panel
+
+    def remove_last_panel(self) -> list[str]:
+        """Remove the bottom panel; return the series names it displayed."""
+        if not self.panels:
+            return []
+        panel = self.panels.pop()
+        names = [n for n in panel.curves if not n.startswith("__overlay__")]
+        panel.widget.setParent(None)
+        panel.widget.deleteLater()
+        self.panels_changed.emit()
+        return names
 
     def _apply_modes(self, panel: Panel) -> None:
         """Propagate the active tools to one panel (new panels inherit)."""

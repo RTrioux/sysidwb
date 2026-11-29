@@ -40,6 +40,7 @@ class WindowOverlay(QObject):
                 if wid not in wanted:
                     self._remove_regions(wid)
             for wid, w in wanted.items():
+                self._trim_regions(wid)
                 self._ensure_regions(wid)
                 for region in self._regions[wid]:
                     region.blockSignals(True)
@@ -49,6 +50,15 @@ class WindowOverlay(QObject):
             self._on_selection(selected)
         finally:
             self._updating = False
+
+    def _trim_regions(self, wid: int) -> None:
+        """Drop region copies when panels were removed."""
+        copies = self._regions.get(wid, [])
+        while len(copies) > len(self._stack.panels):
+            region = copies.pop()
+            for panel in self._stack.panels:
+                if region in panel.item.items:
+                    panel.item.removeItem(region)
 
     def _ensure_regions(self, wid: int) -> None:
         """Make sure window ``wid`` has one region copy per panel."""

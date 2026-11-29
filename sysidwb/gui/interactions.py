@@ -73,6 +73,7 @@ class DrawViewBox(pg.ViewBox):
     sig_zoom_moved = pyqtSignal(float)
     sig_zoom_selected = pyqtSignal(float, float)
     sig_zoom_click = pyqtSignal(float)
+    sig_deselect = pyqtSignal()  # left click on an empty area
 
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
@@ -90,6 +91,23 @@ class DrawViewBox(pg.ViewBox):
     def wheelEvent(self, ev, axis=None):  # noqa: N802 (pyqtgraph API)
         """Never zoom on the wheel — the stack scrolls instead (see filter)."""
         ev.ignore()
+
+    # ------------------------------------------------------------------ clicks
+    def mouseClickEvent(self, ev):  # noqa: N802 (pyqtgraph API)
+        """Left-click on an empty area deselects the selected window."""
+        if ev.button() == Qt.MouseButton.LeftButton and not self._click_in_region(ev):
+            self.sig_deselect.emit()
+        super().mouseClickEvent(ev)
+
+    def _click_in_region(self, ev) -> bool:
+        """True when the click position lies inside a time-window region."""
+        x = ev.pos().x()
+        for item in self.addedItems:
+            if isinstance(item, pg.LinearRegionItem):
+                left, right = item.getRegion()
+                if left <= x <= right:
+                    return True
+        return False
 
     # ------------------------------------------------------------------ drags
     def _band_remove(self) -> None:
