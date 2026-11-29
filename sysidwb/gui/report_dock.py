@@ -1,0 +1,112 @@
+"""Report dock: fit summary, parameters with physical meaning, metrics."""
+
+from __future__ import annotations
+
+from PyQt6.QtWidgets import (
+    QHBoxLayout,
+    QLabel,
+    QPlainTextEdit,
+    QPushButton,
+    QTabWidget,
+    QVBoxLayout,
+    QWidget,
+)
+
+from sysidwb.gui.format import fmt_time
+from sysidwb.gui.widgets import fill_table_row, make_table
+from sysidwb.identify.base import IdentificationResult, export_params_json
+
+__all__ = ["ReportDock"]
+
+
+class ReportDock(QWidget):
+    """Metrics + parameter report of the last identification run."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self._result: IdentificationResult | None = None
+        self._tz = "UTC"
+        self._summary = QLabel("No identification yet — assign roles, then Run identification.")
+        self._summary.setWordWrap(True)
+        self._params = make_table(["Parameter", "Value", "Unit", "Description"], stretch=3)
+        self._metrics = make_table(["Window", "Output", "n", "RMSE", "Bias"])
+        self._global = make_table(["Output", "n", "RMSE", "Bias"])
+        self._notes = QPlainTextEdit()
+        self._notes.setReadOnly(True)
+        self._notes.setMaximumHeight(110)
+
+        export = QPushButton("Export params…")
+        export.setToolTip("Save the identified parameters (with units) as JSON")
+        export.clicked.connect(self._export_params)
+
+        tabs = QTabWidget()
+        tabs.addTab(self._params, "Parameters")
+        tabs.addTab(self._metrics, "Per window")
+        tabs.addTab(self._global, "Global")
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(4, 4, 4, 4)
+        layout.addWidget(self._summary)
+        layout.addWidget(tabs, 1)
+        layout.addWidget(QLabel("Warnings / notes:"))
+        layout.addWidget(self._notes)
+        row = QHBoxLayout()
+        row.addStretch(1)
+        row.addWidget(export)
+        layout.addLayout(row)
+
+    def set_timezone(self, tz: str) -> None:
+        """Display timezone for window rows."""
+        self._tz = tz
+
+    # ---------------------------------------------------------------- display
+    def show_result(self, result: IdentificationResult | None) -> None:
+        """Display an identification result (None clears the report)."""
+        self._result = result
+        self._params.setRowCount(0)
+        self._metrics.setRowCount(0)
+        self._global.setRowCount(0)
+        if result is None:
+            self._summary.setText("No identification yet.")
+            self._notes.clear()
+            return
+        fit = result.fit_info
+        self._summary.setText(
+            f"<b>{result.method}</b> — {result.elapsed_s:.1f} s, "
+            f"{fit.get('n_starts', 1)} start(s), cost {fit.get('cost', float('nan')):.3g}"
+        )
+        for name, p in result.params.items():
+            fill_table_row(
+                self._params, self._params.rowCount(),
+                [name, f"{p.value:.4g}", p.unit, p.description],
+            )
+        for m in result.metrics.per_window:
+            fill_table_row(
+                self._metrics,
+                self._metrics.rowCount(),
+                [f"#{m.chunk_index}", m.output, m.n, f"{m.rmse:.4f}", f"{m.bias:+.4f}"],
+            )
+        for m in result.metrics.per_output:
+            fill_table_row(
+                self._global,
+                self._global.rowCount(),
+                [m.output, m.n, f"{m.rmse:.4f}", f"{m.bias:+.4f}"],
+            )
+        notes = list(result.warnings)
+        notes.append(f"log: {result.log_path}" if result.log_path else "")
+        self._notes.setPlainText("\n".join(n for n in notes if n))
+
+    def window_label(self, start: float, end: float) -> str:
+        """Human label for a window, used in summary rows."""
+        return f"{fmt_time(start, self._tz)} → {fmt_time(end, self._tz)}"
+
+    def _export_params(self) -> None:
+        if self._result is None:
+            return
+        from PyQt6.QtWidgets import QFileDialog, QMessageBox
+
+        path, _ = QFileDialog.getSaveFileName(
+            self, "Export model parameters", "model_params.json", "JSON (*.json)"
+        )
+        if path:
+            export_params_json(path, self._result.params, self._result.method)
+            QMessageBox.information(self, "Export", f"Parameters written to {path}")

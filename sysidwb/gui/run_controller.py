@@ -1,0 +1,122 @@
+""""Run identification" flow: validation, worker thread, overlay, report."""
+
+from __future__ import annotations
+
+from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import QMessageBox, QProgressDialog
+
+from sysidwb.core.series import Role
+from sysidwb.core.session import ModelRecord
+from sysidwb.gui.ident_worker import IdentWorker
+from sysidwb.identify.base import IdentificationResult
+
+__all__ = ["RunController"]
+
+
+class RunController:
+    """Owns the identification worker lifecycle (one run at a time)."""
+
+    def __init__(self, window) -> None:
+        self.win = window
+        self.worker: IdentWorker | None = None
+        self.progress: QProgressDialog | None = None
+
+    # ------------------------------------------------------------------ checks
+    def _validate(self) -> str | None:
+        if not self.win.series:
+            return "Import data first."
+        if not [s for s in self.win.series if s.role is Role.OUTPUT]:
+            return "Assign at least one output (y) series."
+        if not any(s.role is Role.DISTURBANCE for s in self.win.series):
+            return "The RC model needs a disturbance (e.g. outdoor temperature)."
+        if not self.win.model.effective():
+            return "No usable time window."
+        return None
+
+    # -------------------------------------------------------------------- run
+    def run(self) -> None:
+        """Start identification in a worker thread with a progress dialog."""
+        if self.worker is not None:
+            return
+        if (error := self._validate()) is not None:
+            QMessageBox.information(self.win, "Identification", error)
+            return
+        self.win.act["run"].setEnabled(False)
+        self.worker = IdentWorker(
+            self.win.series,
+            self.win.model.effective(),
+            self.win.pre,
+            self.win.ident,
+            source=str(self.win.source.path) if self.win.source else "",
+        )
+        self.worker.sig_progress.connect(self._on_progress)
+        self.worker.sig_done.connect(self._on_done)
+        self.worker.sig_failed.connect(self._on_failed)
+        self.progress = QProgressDialog("Identifying…", "Cancel", 0, 100, self.win)
+        self.progress.setWindowModality(Qt.WindowModality.WindowModal)
+        self.progress.canceled.connect(self.worker.cancel)
+        self.worker.start()
+
+    def cancel_and_wait(self) -> None:
+        """Called on close: request cancellation and wait for the thread."""
+        if self.worker is not None:
+            self.worker.cancel()
+            self.worker.wait(5000)
+
+    # ----------------------------------------------------------------- results
+    def _on_progress(self, value: int, msg: str) -> None:
+        if self.progress:
+            self.progress.setLabelText(msg)
+            self.progress.setValue(value)
+
+    def _on_failed(self, msg: str) -> None:
+        self._finish()
+        QMessageBox.critical(self.win, "Identification failed", msg)
+
+    def _on_done(self, outcome) -> None:
+        self._finish()
+        if outcome.cancelled:
+            self.win.status("identification cancelled")
+            return
+        result: IdentificationResult = outcome.result
+        record = ModelRecord(
+            method=result.method,
+            structure=result.structure,
+            params={k: p.value for k, p in result.params.items()},
+            param_meta={
+                k: {"unit": p.unit, "description": p.description}
+                for k, p in result.params.items()
+            },
+        )
+        self.win.record = record
+        self.win.last_chunks = outcome.chunks
+        self.win.report_dock.show_result(result)
+        self.overlay(result, outcome.chunks)
+        if outcome.warnings:
+            self.win.status(" | ".join(outcome.warnings))
+        else:
+            self.win.status(
+                f"identification done in {result.elapsed_s:.1f} s — "
+                f"global RMSE {result.metrics.global_rmse:.3g}"
+            )
+
+    def overlay(self, result: IdentificationResult, chunks: list) -> None:
+        """Overlay simulated outputs (dashed) on each output's panel."""
+        self.win.stack.clear_overlays()
+        for chunk in chunks:
+            sim = result.sims.get(chunk.index)
+            if sim is None:
+                continue
+            for j, out in enumerate(chunk.outputs):
+                if not self.win.stack.overlay(out, chunk.t, sim[:, j]):
+                    result.warnings.append(f"output '{out}' is not plotted — overlay skipped")
+
+    def _finish(self) -> None:
+        self.win.act["run"].setEnabled(True)
+        if self.progress:
+            self.progress.close()
+            self.progress = None
+        if self.worker:
+            self.worker.wait(3000)
+            self.worker.deleteLater()
+            self.worker = None

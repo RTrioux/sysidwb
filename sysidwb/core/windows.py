@@ -1,0 +1,84 @@
+"""Time window set logic: merge overlapping windows, default = whole range.
+
+Pure functions/dataclasses, no Qt (undo stack lives in
+:mod:`sysidwb.gui.window_manager`).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+
+__all__ = ["TimeWindow", "normalize_windows", "clip_windows"]
+
+
+@dataclass(frozen=True, order=True)
+class TimeWindow:
+    """Half-open-ish time interval ``[start, end]`` in epoch seconds.
+
+    ``order=True`` sorts by start, which makes :func:`normalize_windows`
+    trivial.  ``duration`` is exposed for the window list dock.
+    """
+
+    start: float
+    end: float
+
+    @property
+    def duration(self) -> float:
+        """Window length in seconds."""
+        return self.end - self.start
+
+    def contains(self, t: float) -> bool:
+        """True if ``start <= t <= end`` (inclusive end: samples at a shared
+        boundary belong to both neighbouring windows)."""
+        return self.start <= t <= self.end
+
+    def __str__(self) -> str:  # pragma: no cover - cosmetic
+        return f"[{self.start:.0f}, {self.end:.0f}]"
+
+
+def normalize_windows(
+    windows: Iterable[TimeWindow | tuple[float, float]],
+    merge_gap: float = 0.0,
+) -> list[TimeWindow]:
+    """Sort, validate and merge overlapping/touching windows.
+
+    Union semantics: any two windows that overlap *or* touch (``gap <=
+    merge_gap``) become a single window.  The result is strictly sorted and
+    non-overlapping.  Invalid (empty) intervals are dropped.
+    """
+    items = []
+    for w in windows:
+        s, e = (w.start, w.end) if isinstance(w, TimeWindow) else (float(w[0]), float(w[1]))
+        if e > s:
+            items.append(TimeWindow(s, e))
+    items.sort()
+    out: list[TimeWindow] = []
+    for w in items:
+        if out and w.start <= out[-1].end + merge_gap:
+            prev = out[-1]
+            out[-1] = TimeWindow(prev.start, max(prev.end, w.end))
+        else:
+            out.append(w)
+    return out
+
+
+def clip_windows(windows: list[TimeWindow], start: float, end: float) -> list[TimeWindow]:
+    """Clip windows to ``[start, end]`` and drop the empty results."""
+    out = []
+    for w in windows:
+        s, e = max(w.start, start), min(w.end, end)
+        if e > s:
+            out.append(TimeWindow(s, e))
+    return normalize_windows(out)
+
+
+def effective_windows(
+    windows: list[TimeWindow], data_start: float, data_end: float
+) -> list[TimeWindow]:
+    """Windows to identify on: the user windows, or the whole range if none."""
+    if windows:
+        return clip_windows(windows, data_start, data_end)
+    if data_end > data_start:
+        return [TimeWindow(data_start, data_end)]
+    return []

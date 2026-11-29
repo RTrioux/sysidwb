@@ -1,0 +1,130 @@
+# SysID Workbench (`sysidwb`)
+
+A PyQt6 desktop application for **grey-box system identification on hand-picked time
+windows**: import unsynchronized multivariate logs, stack them as plots, select time
+windows by dragging, identify a physical model on those windows, and overlay the model
+output on the data.
+
+Primary use case: RC thermal-model identification of a flat from home-automation logs
+(room temperatures, heater powers, outdoor temperature exported by `influxdb-cli`).
+
+## Quick start
+
+```bash
+# from this repository (Python 3.11+)
+pip install -e .          # or: pip install --user -e .
+sysidwb                   # or: python -m sysidwb
+
+# development
+pip install -e .[dev]
+pytest                   # headless tests for pipelines 2 & 3 (no display needed)
+ruff check sysidwb/
+```
+
+Dependencies: PyQt6, pyqtgraph, numpy, pandas, scipy, h5py (PyTables optional for
+pandas-HDF5 import).
+
+## Workflow
+
+1. **File → Import data** (`Ctrl+I`): CSV/HDF5/JSON. Roles are auto-guessed
+   (temperature → output, power → input, forecast/outdoor → disturbance) and can be
+   changed in the *Signals & roles* dock.
+2. Series are drawn as **zero-order-hold stairs** (no interpolation), one panel each,
+   horizontally synchronized: pan/zoom any panel, all follow.
+3. **View → Draw windows** then drag on a plot to create time windows (regions with
+   handles on every panel). Overlapping/touching windows **merge automatically**;
+   with no window, the whole loaded range is used. `Del` removes the selected window;
+   edits are undoable (`Ctrl+Z`/`Ctrl+Y`).
+4. **Identification → Run identification** (`F5`): the windows are cut and resampled
+   (ZOH) on a uniform grid, the model is fitted by output-error minimization in a
+   worker thread, and the simulated output is overlaid (dashed) on each output panel,
+   initialized at each window's start. The report dock shows parameters with physical
+   units and per-window/global RMSE and bias.
+5. **File → Save/Open session** (`Ctrl+S`/`Ctrl+O`): lossless JSON round-trip of
+   data (reference or embedded), roles, panels, windows, settings and the identified
+   model. **Identification → Export chunks** writes the pre-processed windows.
+
+## Data formats
+
+| Direction | Format | Notes |
+|---|---|---|
+| import | **influxdb-cli wide CSV** | `_time` + one `<entity_id>.value` column per signal, sparse/unsynchronized OK (e.g. `data/extract_26_11_influxcli.csv` in the parent repo) |
+| import | long/narrow CSV (Home Assistant) | `entity_id,state,last_changed`, auto-detected and pivoted |
+| import | HDF5 | pandas `to_hdf(path, key="signals")` (needs PyTables) **or** sysidwb h5py layout |
+| import | JSON | `pandas.to_json(orient="table")` |
+| export | chunks | one CSV/HDF5 per window, wide format, ZOH grid + `chunks_manifest.json` |
+| export | session | `.json` (+ optional `.h5` embedded data) |
+| export | model | parameters JSON with units/descriptions |
+
+## Architecture — three pipelines
+
+```
+importer ──raw──► GUI (plots, windows, roles, docks) ──windows──► pre-processing
+   ▲                    ▲            session save/load                │ chunks
+   └──── .csv/.h5/.json ┘◄──────── report/overlay ◄── identification ◄┘
+```
+
+- **Pipeline 1 — `sysidwb/gui/`** (PyQt6 + pyqtgraph): everything visual and all
+  session state. Never modifies raw data.
+- **Pipeline 2 — `sysidwb/preprocess/`**: pure functions. Cut windows → resample all
+  signals on a common uniform grid (ZOH, per window, default 5 min) → `Chunk` objects
+  with metadata. Leading NaNs are trimmed by default (policy in settings).
+- **Pipeline 3 — `sysidwb/identify/`**: pure functions/classes. Methods register in a
+  registry (`identify/registry.py`) and share the fitter
+  (`identify/output_error.py`: bounded least squares, seeded multi-start, optional
+  priors). Pipelines 2 and 3 are fully headless-testable.
+
+Module layout follows the requirements (one responsibility per module, no module
+above ~250 lines, dataclasses + protocols, type hints, `ruff` clean).
+
+## The grey-box RC model (`greybox-rc-output-error`, default)
+
+One zone per **output** signal, 1R1C per zone:
+
+```
+C_i dT_i/dt = Σ_j H_ij (T_j − T_i) + U_i (T_out − T_i) + Σ_k η_k P_k(zone k)
+```
+
+- `C_zonei` — capacitance [J/K]
+- `U_zonei` — conductance to outdoor (envelope + ventilation) [W/K]
+- `H_zonei_zonej` — inter-zone coupling [W/K]
+- `eta_inputk` — effective fraction of heater power [–]
+- `T_out` = first **disturbance** signal (e.g. outdoor temperature)
+
+The linear system with ZOH inputs is discretized **exactly** per window
+(`F = expm(A·dt)`, `G = A⁻¹(F−I)B`) and simulated from the measured state at each
+window's first sample. Parameters have physical bounds and the fit is seeded and
+deterministic.
+
+> **Identifiability note.** With only measured temperatures and powers, RC models
+> have a scale degeneracy: `(C, U, H, η)` scaled by a common factor gives identical
+> dynamics. By default the input gains are therefore **fixed at η = 1** (resistive
+> heaters: all electrical power becomes heat), which makes `C`, `U` and `H`
+> identifiable. Priors (Settings → priors in the session JSON) offer a soft
+> alternative.
+
+Planned methods with the same interface: `arx`, `state-space`, `transfer-function`.
+
+## Reproducibility
+
+Every run logs settings + parameters + metrics to
+`~/.local/share/sysidwb/identification_runs.jsonl` (platform app-data dir) and to
+`sysidwb.log`. Windows, roles, settings, seed and model parameters round-trip through
+the session file.
+
+## Tests
+
+```bash
+pytest   # 52 tests, headless
+```
+
+Synthetic RC systems with known `C/U/H/η` are recovered within tolerance
+(`tests/test_greybox_rc.py`); sessions round-trip losslessly
+(`tests/test_session.py`); the GUI is exercised offscreen
+(`QT_QPA_PLATFORM=offscreen`, `tests/test_gui.py`). Tests referencing the motivating
+dataset are skipped when `../data/extract_26_11_influxcli.csv` is absent.
+
+## Out of scope (v1)
+
+Cloud/sync, streaming acquisition, black-box ML methods, automatic window
+suggestion, real-time control output.
