@@ -380,6 +380,8 @@ def test_run_shows_progress(qt_app):
 
     win.ident = IdentifySettings(seed=1, greybox=GreyBoxSettings(n_starts=1, max_nfev=50))
     win.pre = PreprocessSettings(timestep_s=600)
+    # explicit wiring: avoids the no-wiring confirmation dialog (modal)
+    win.wiring.restore({"power": ["temp"]})
     seen_values: list[int] = []
     loop = QEventLoop()
     win.runs.run()
@@ -394,6 +396,9 @@ def test_run_shows_progress(qt_app):
     assert win.report_dock._result is not None
     assert seen_values, "progress updates must be emitted during the fit"
     assert win.runs.progress is None  # dialog closed after the run
+    # the report shows the resolved wiring
+    assert "wiring" in win.report_dock._summary.text()
+    assert "power → temp" in win.report_dock._summary.text()
 
 
 def test_edge_grab_from_outside(qt_app):
@@ -670,3 +675,106 @@ def test_export_model_action_exists(qt_app):
     win = _make_window(qt_app)
     assert "export_model" in win.act
     assert win.act["export_model"].shortcut().toString() == "Ctrl+E"
+
+
+def test_wiring_dialog_maps_inputs_to_zones(qt_app):
+    """Checkbox matrix: one input may heat several zones."""
+
+    from sysidwb.gui.wiring_dialog import WiringDialog
+
+    t = 1.7e9 + 300.0 * np.arange(10)
+    series = [
+        TimeSeries("temp_salon", t, 19 + 0.1 * np.arange(10), "°C", Role.OUTPUT),
+        TimeSeries("temp_chambre", t, 18 + 0.1 * np.arange(10), "°C", Role.OUTPUT),
+        TimeSeries("heat_salon", t, np.full(10, 500.0), "W", Role.INPUT),
+        TimeSeries("boiler", t, np.full(10, 900.0), "W", Role.INPUT),
+    ]
+    dialog = WiringDialog(series, {"heat_salon": ["temp_salon"]}, None)
+    assert dialog._inputs == ["heat_salon", "boiler"]
+    assert dialog._outputs == ["temp_salon", "temp_chambre"]
+    # pre-check from the given map: heat_salon -> temp_salon
+    assert dialog._table.cellWidget(0, 0).isChecked()
+    assert not dialog._table.cellWidget(0, 1).isChecked()
+    # the shared boiler heats BOTH zones (multi-zone edge)
+    dialog._table.cellWidget(1, 0).setChecked(True)
+    dialog._table.cellWidget(1, 1).setChecked(True)
+    wiring = dialog.wiring()
+    assert wiring["heat_salon"] == ["temp_salon"]
+    assert wiring["boiler"] == ["temp_salon", "temp_chambre"]
+
+
+def test_wiring_dialog_requires_roles(qt_app):
+    """No inputs/outputs -> disabled table, empty map."""
+    from sysidwb.gui.wiring_dialog import WiringDialog
+
+    dialog = WiringDialog([], None)
+    assert not dialog._table.isEnabled()
+    assert dialog.wiring() == {}
+
+
+def test_confirm_wiring_choices(qt_app, monkeypatch):
+    """No explicit map + grey-box: confirm offers assumed / black-box / cancel."""
+    import sysidwb.gui.run_controller as rc_mod
+
+    win = _make_window(qt_app)
+    win.apply_import(_mini_import())
+
+    class _FakeBox:
+        choice = None  # which button the "user" clicks
+        last = None
+
+        class ButtonRole:
+            AcceptRole = "accept"
+            ActionRole = "action"
+            RejectRole = "reject"
+
+        class Icon:
+            Warning = "warning"
+
+        def __init__(self, *args, **kwargs):
+            self.buttons: dict[str, object] = {}
+            type(self).last = self
+
+        def setWindowTitle(self, _t):
+            pass
+
+        def setIcon(self, _i):
+            pass
+
+        def setText(self, _t):
+            pass
+
+        def addButton(self, label, _role):
+            self.buttons[label] = object()
+            return self.buttons[label]
+
+        def exec(self):
+            return 0
+
+        def clickedButton(self):
+            return self.buttons.get(type(self).choice)
+
+    monkeypatch.setattr(rc_mod, "QMessageBox", _FakeBox)
+
+    # black-box choice: method switched, run proceeds
+    _FakeBox.choice = "Black-box (ARX)"
+    assert win.runs._confirm_wiring() is True
+    assert win.ident.method == "arx"
+    # cancel: run aborted, method untouched
+    win.ident.method = "greybox-rc-output-error"
+    _FakeBox.choice = "Cancel"
+    assert win.runs._confirm_wiring() is False
+    assert win.ident.method == "greybox-rc-output-error"
+    # assumed wiring: proceed without switching
+    _FakeBox.choice = "Run assumed"
+    assert win.runs._confirm_wiring() is True
+    assert win.ident.method == "greybox-rc-output-error"
+    # explicit wiring or another method: no dialog at all
+    win.wiring.restore({"power": ["temp"]})
+    _FakeBox.choice = None
+    assert win.runs._confirm_wiring() is True
+    _FakeBox.last = None
+    win.ident.method = "arx"
+    win.wiring.reset()
+    assert win.runs._confirm_wiring() is True  # arx: no wiring needed
+    assert _FakeBox.last is None

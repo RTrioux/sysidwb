@@ -6,10 +6,11 @@ from collections.abc import Callable
 
 import numpy as np
 
-from sysidwb.identify.base import IdentificationResult
-from sysidwb.identify.greybox_rc import IdentError, RCModel, RCStructure, param_spec
+from sysidwb.identify.base import IdentificationResult, select_chunks
+from sysidwb.identify.greybox_rc import RCModel, RCStructure, param_spec
 from sysidwb.identify.metrics import compute_metrics
 from sysidwb.identify.output_error import fit_output_error
+from sysidwb.identify.rc_structure import IdentError
 from sysidwb.identify.settings import IdentifySettings
 
 Progress = Callable[[float, str], None]
@@ -18,25 +19,22 @@ Cancel = Callable[[], bool]
 __all__ = ["identify_greybox_rc", "structure_from_chunks", "rebuild_greybox"]
 
 
-def _select(chunks: list, settings: IdentifySettings) -> list:
-    if settings.windows is None:
-        return list(chunks)
-    wanted = set(settings.windows)
-    return [c for c in chunks if c.index in wanted]
-
-
 def structure_from_chunks(chunks: list) -> RCStructure:
     """Infer the RC structure (zones/inputs/disturbances) from chunks.
 
     Disturbances are optional: with none assigned the zones are *adiabatic*
     (no envelope-to-outdoor term) — useful to test how far a heater-only
     model explains the data, at the cost of ignoring real heat losses.
+    Input wiring comes from the chunks (explicit user map, or the
+    positional default resolved at build time).
     """
     if not chunks:
         raise IdentError("no chunk to identify on")
     first = chunks[0]
     for c in chunks[1:]:
-        if (c.outputs, c.inputs, c.disturbs) != (first.outputs, first.inputs, first.disturbs):
+        if (c.outputs, c.inputs, c.disturbs, c.input_zones) != (
+            first.outputs, first.inputs, first.disturbs, first.input_zones
+        ):
             raise IdentError(
                 "all windows must expose the same signals with the same roles "
                 f"(window {c.index} differs from window {first.index})"
@@ -47,6 +45,7 @@ def structure_from_chunks(chunks: list) -> RCStructure:
         )
     return RCStructure(
         nz=len(first.outputs), nu=len(first.inputs), nd=len(first.disturbs),
+        input_zones=tuple(first.input_zones or ()),
         outdoor_index=0,
     )
 
@@ -61,7 +60,7 @@ def identify_greybox_rc(
     cancel: Cancel | None = None,
 ) -> IdentificationResult:
     """Fit the RC network on the selected windows by output-error minimization."""
-    selected = _select(chunks, settings)
+    selected = select_chunks(chunks, settings)
     structure = structure_from_chunks(selected)
     specs_all = param_spec(structure)
     fixed = {
@@ -70,7 +69,14 @@ def identify_greybox_rc(
         if k in {s.name for s in specs_all}
     }
     if settings.greybox.fix_input_gains:
-        fixed.update({f"eta_input{k}": 1.0 for k in range(structure.nu)})
+        # η=1 is physical for a resistive heater mapped to ONE zone; an input
+        # heating several zones has an unknown split -> gains stay free.
+        fixed.update(
+            {f"eta_input{k}_zone{z}": 1.0
+             for k, zones in enumerate(structure.input_zones)
+             if len(zones) == 1
+             for z in zones}
+        )
     free = [s for s in specs_all if s.name not in fixed]
 
     def sim_factory(theta: dict) -> RCModel:
@@ -111,6 +117,11 @@ def identify_greybox_rc(
     )
     n_used = len(selected)
     result.warnings.append(f"fitted on {n_used} window(s), {len(free)} free parameter(s)")
+    wiring = ", ".join(
+        f"input {k} -> {'+'.join(f'zone {z}' for z in zones) or '—'}"
+        for k, zones in enumerate(structure.input_zones)
+    )
+    result.warnings.append(f"wiring: {wiring}")
     if structure.nd == 0:
         result.warnings.append(
             "no disturbance assigned — zones are fitted as adiabatic "

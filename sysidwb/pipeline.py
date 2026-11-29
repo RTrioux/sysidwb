@@ -15,7 +15,8 @@ from sysidwb.identify.base import IdentificationResult
 from sysidwb.identify.output_error import Cancelled
 from sysidwb.identify.registry import run_identification
 from sysidwb.identify.settings import IdentifySettings
-from sysidwb.preprocess.chunk import BuildResult, Chunk, build_chunks, export_chunks
+from sysidwb.preprocess.chunk import BuildResult, Chunk, build_chunks
+from sysidwb.preprocess.chunk_export import export_chunks
 from sysidwb.preprocess.settings import PreprocessSettings
 
 Progress = Callable[[float, str], None]
@@ -51,8 +52,13 @@ def run_pipeline(
     export: ExportConfig | None = None,
     progress: Progress | None = None,
     cancel: Cancel | None = None,
+    input_map: dict[str, list[str]] | None = None,
 ) -> RunOutcome:
-    """Cut/resample the windows, optionally export chunks, then identify."""
+    """Cut/resample the windows, optionally export chunks, then identify.
+
+    ``input_map``: input series name -> output series names it heats
+    (grey-box wiring; empty entries default to positional wiring).
+    """
     if progress:
         progress(0.02, "resampling windows…")
     data_start = min(s.t_start for s in series)
@@ -61,7 +67,7 @@ def run_pipeline(
     if not eff:
         raise ValueError("no time window to identify on (empty data?)")
 
-    build: BuildResult = build_chunks(series, eff, pre, source)
+    build: BuildResult = build_chunks(series, eff, pre, source, input_map)
     outcome = RunOutcome(chunks=build.chunks, warnings=build.warnings, skipped=build.skipped)
     if not build.chunks:
         raise ValueError(

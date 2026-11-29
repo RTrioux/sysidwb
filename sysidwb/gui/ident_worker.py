@@ -28,10 +28,11 @@ class IdentWorker(QThread):
         ident: IdentifySettings,
         source: str = "",
         export: ExportConfig | None = None,
+        input_map: dict[str, list[str]] | None = None,
         parent=None,
     ) -> None:
         super().__init__(parent)
-        self._args = (series, windows, pre, ident, source, export)
+        self._args = (series, windows, pre, ident, source, export, input_map)
         self._cancelled = False
 
     def cancel(self) -> None:
@@ -39,7 +40,7 @@ class IdentWorker(QThread):
         self._cancelled = True
 
     def run(self) -> None:  # pragma: no cover - QThread entry point
-        series, windows, pre, ident, source, export = self._args
+        series, windows, pre, ident, source, export, input_map = self._args
         try:
             outcome: RunOutcome = run_pipeline(
                 series,
@@ -50,6 +51,7 @@ class IdentWorker(QThread):
                 export,
                 progress=lambda frac, msg: self.sig_progress.emit(int(frac * 100), msg),
                 cancel=lambda: self._cancelled,
+                input_map=input_map,
             )
         except Exception as exc:  # noqa: BLE001 - reported to the GUI
             self.sig_failed.emit(f"{type(exc).__name__}: {exc}")

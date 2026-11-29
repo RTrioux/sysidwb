@@ -49,6 +49,10 @@ def build_actions(win) -> dict[str, QAction]:
         win, "S&ettings…", win._edit_settings,
         tooltip="Pre-processing and identification settings",
     )
+    act["wiring"] = make_action(
+        win, "Model &wiring…", win._edit_wiring,
+        tooltip="Map each input to the zone(s) it heats (grey-box)",
+    )
 
     # view / interaction tools ----------------------------------------------
     act["add_panel"] = make_action(
@@ -137,7 +141,7 @@ def build_actions(win) -> dict[str, QAction]:
     add_menu(bar, "&Edit", [act["undo"], act["redo"]])
     add_menu(
         bar, "&Identification",
-        [act["run"], act["settings"], act["export"], act["export_model"]],
+        [act["run"], act["wiring"], act["settings"], act["export"], act["export_model"]],
     )
     add_menu(
         bar, "&View",

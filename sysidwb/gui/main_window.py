@@ -20,6 +20,7 @@ from sysidwb.gui.widgets import make_dock
 from sysidwb.gui.window_dock import WindowDock
 from sysidwb.gui.window_manager import WindowsModel
 from sysidwb.gui.window_view import WindowOverlay
+from sysidwb.gui.wiring import Wiring
 from sysidwb.identify.settings import IdentifySettings
 from sysidwb.preprocess.chunk import build_chunks
 from sysidwb.preprocess.settings import PreprocessSettings
@@ -39,6 +40,7 @@ class MainWindow(QMainWindow):
         self.series: list[TimeSeries] = []
         self.source: ImportResult | None = None
         self._panels: dict[str, int | None] = {}
+        self.wiring = Wiring()  # input -> heated output zone(s)
         self.pre = PreprocessSettings()
         self.ident = IdentifySettings()
         self.record: ModelRecord | None = None
@@ -121,6 +123,7 @@ class MainWindow(QMainWindow):
         self.source = result
         self.series = result.series
         self._panels = {}
+        self.wiring.reset()
         self.record = None
         self.last_chunks = []
         self.stack.remove_all_panels()
@@ -167,6 +170,28 @@ class MainWindow(QMainWindow):
 
     def _series(self, name: str) -> TimeSeries | None:
         return next((s for s in self.series if s.name == name), None)
+
+    # ------------------------------------------------------------- model wiring
+    def _edit_wiring(self) -> None:
+        """Identification → Model wiring…: map each input to the zone(s) it heats."""
+        if self.wiring.edit(self.series, self):
+            mapped = sum(1 for v in self.wiring.mapping().values() if v)
+            self.status(
+                f"wiring updated: {mapped} input(s) mapped — "
+                "unmapped inputs use positional wiring (k-th input → k-th output)"
+            )
+
+    def input_zone_map(self) -> dict[str, list[str]]:
+        """Explicit wiring: input name -> output names it heats (non-empty)."""
+        return self.wiring.mapping()
+
+    def has_explicit_wiring(self) -> bool:
+        """True when at least one input has a user-defined zone map."""
+        return self.wiring.has_explicit(self.series)
+
+    def restore_input_map(self, mapping: dict[str, list[str]]) -> None:
+        """Restore the wiring from a loaded session."""
+        self.wiring.restore(mapping)
 
     # ------------------------------------------------------------------ windows
     def _add_window_from_view(self) -> None:

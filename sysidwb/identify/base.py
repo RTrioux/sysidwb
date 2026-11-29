@@ -10,7 +10,13 @@ import numpy as np
 if TYPE_CHECKING:
     from sysidwb.identify.metrics import Metrics
 
-__all__ = ["ParamSpec", "ParamInfo", "Model", "IdentificationResult"]
+__all__ = [
+    "ParamSpec",
+    "ParamInfo",
+    "Model",
+    "IdentificationResult",
+    "select_chunks",
+]
 
 
 @dataclass(frozen=True)
@@ -66,6 +72,14 @@ class IdentificationResult:
     warnings: list[str] = field(default_factory=list)
     elapsed_s: float = 0.0
     log_path: str = ""
+
+
+def select_chunks(chunks: list, settings) -> list:
+    """Chunks selected by the settings (``windows`` indices; None = all)."""
+    if settings.windows is None:
+        return list(chunks)
+    wanted = set(settings.windows)
+    return [c for c in chunks if c.index in wanted]
 
 
 def export_params_json(path, params: dict[str, ParamInfo], method: str) -> None:

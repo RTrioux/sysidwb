@@ -14,9 +14,11 @@ class GreyBoxSettings:
     ``priors``: parameter name -> ``(mu, sigma)``; adds ``(theta - mu) / sigma``
     to the residuals (regularisation towards physical knowledge).
     ``fixed``: parameter name -> value; excluded from the optimization.
-    ``fix_input_gains``: fix all heater gains ``eta_inputK = 1`` (resistive
-    heaters); this is physically sound and breaks the C/U/eta scale
-    degeneracy of RC models fitted on temperature data alone.
+    ``fix_input_gains``: fix ``eta_inputK = 1`` for inputs mapped to a single
+    zone (resistive heaters — all electrical power becomes heat there); this
+    is physically sound and breaks the C/U/eta scale degeneracy of RC models
+    fitted on temperature data alone.  Inputs heating *several* zones keep
+    free gains: their split between zones is unknown and must be fitted.
     """
 
     n_starts: int = 3

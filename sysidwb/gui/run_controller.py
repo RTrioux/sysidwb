@@ -34,6 +34,38 @@ class RunController:
             return "No usable time window."
         return None
 
+    def _confirm_wiring(self) -> bool:
+        """Grey-box run without an explicit wiring: warn, offer black-box.
+
+        - explicit wiring or no input at all: proceed silently;
+        - otherwise the user picks: assumed positional wiring / switch to
+          the black-box ``arx`` method (which needs no wiring) / cancel.
+        """
+        if self.win.ident.method != "greybox-rc-output-error":
+            return True
+        inputs = [s.name for s in self.win.series if s.role is Role.INPUT]
+        if not inputs or self.win.has_explicit_wiring():
+            return True
+        box = QMessageBox(self.win)
+        box.setWindowTitle("No model wiring defined")
+        box.setIcon(QMessageBox.Icon.Warning)
+        box.setText(
+            "No input→zone wiring is defined. The grey-box RC model will "
+            "assume the k-th input heats the k-th output (k % n_zones) — "
+            "wrong for irregular declarations.\n\n"
+            "Define the wiring (Identification → Model wiring…) or let the "
+            "black-box method learn the input→output relations from data."
+        )
+        assume = box.addButton("Run assumed", QMessageBox.ButtonRole.AcceptRole)
+        blackbox = box.addButton("Black-box (ARX)", QMessageBox.ButtonRole.ActionRole)
+        box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole)
+        box.exec()
+        if box.clickedButton() is blackbox:
+            self.win.ident.method = "arx"
+            self.win.status("method switched to arx (black-box) for this run")
+            return True
+        return box.clickedButton() is assume
+
     # -------------------------------------------------------------------- run
     def run(self) -> None:
         """Start identification in a worker thread with visible progress."""
@@ -41,6 +73,8 @@ class RunController:
             return
         if (error := self._validate()) is not None:
             QMessageBox.information(self.win, "Identification", error)
+            return
+        if not self._confirm_wiring():
             return
         self.win.act["run"].setEnabled(False)
         self.win.status("identification running…")
@@ -51,6 +85,7 @@ class RunController:
             self.win.pre,
             self.win.ident,
             source=str(self.win.source.path) if self.win.source else "",
+            input_map=self.win.input_zone_map(),
         )
         self.worker.sig_progress.connect(self._on_progress)
         self.worker.sig_done.connect(self._on_done)
@@ -98,7 +133,7 @@ class RunController:
         )
         self.win.record = record
         self.win.last_chunks = outcome.chunks
-        self.win.report_dock.show_result(result)
+        self.win.report_dock.show_result(result, outcome.chunks)
         self.overlay(result, outcome.chunks)
         if outcome.warnings:
             self.win.status(" | ".join(outcome.warnings))

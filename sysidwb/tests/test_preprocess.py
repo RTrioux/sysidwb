@@ -5,7 +5,8 @@ import pytest
 
 from sysidwb.core.series import Role, TimeSeries, make_grid
 from sysidwb.core.windows import TimeWindow
-from sysidwb.preprocess.chunk import build_chunks, export_chunks
+from sysidwb.preprocess.chunk import build_chunks
+from sysidwb.preprocess.chunk_export import export_chunks
 from sysidwb.preprocess.cut import slice_window
 from sysidwb.preprocess.resample import resample_window
 from sysidwb.preprocess.settings import NanPolicy, PreprocessSettings
@@ -68,7 +69,7 @@ def test_build_chunks_skips_window_without_signal():
 
 def test_chunk_export_csv_roundtrip(tmp_path, rc_data):
     from sysidwb.core.importer import import_file
-    from sysidwb.preprocess.chunk import export_chunks as _exp
+    from sysidwb.preprocess.chunk_export import export_chunks as _exp
 
     pre = PreprocessSettings(timestep_s=300)
     chunks = build_chunks(
@@ -106,3 +107,22 @@ def test_build_chunks_requires_output():
     s = TimeSeries("u", np.array([0.0, 1.0]), np.array([0.0, 1.0]), role=Role.INPUT)
     result = build_chunks([s], [TimeWindow(0.0, 1.0)], PreprocessSettings())
     assert result.chunks == [] and result.warnings
+
+
+def test_input_map_resolution_and_fallback(rc_data):
+    """Explicit wiring is resolved to indices; bad targets fall back."""
+    pre = PreprocessSettings(timestep_s=300)
+    w = [TimeWindow(rc_data[0].t_start, rc_data[0].t_start + 7200)]
+    # crossed wiring: salon heater -> chambre, chambre heater -> salon
+    build = build_chunks(
+        rc_data, w, pre,
+        input_map={"power_salon": ["temp_chambre"], "power_chambre": ["temp_salon"]},
+    )
+    assert build.chunks[0].input_zones == ((1,), (0,))
+    # positional default without a map
+    plain = build_chunks(rc_data, w, pre)
+    assert plain.chunks[0].input_zones == ((0,), (1,))
+    # unknown target -> warning + positional fallback for that input
+    partial = build_chunks(rc_data, w, pre, input_map={"power_salon": ["nonexistent"]})
+    assert any("positional" in warn for warn in partial.warnings)
+    assert partial.chunks[0].input_zones == ((0,), (1,))

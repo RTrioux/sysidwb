@@ -2,10 +2,12 @@
 
 Structure (one zone per *output* signal):
 
-    C_i dT_i/dt = sum_j H_ij (T_j - T_i) + U_i (T_out - T_i) + sum_k eta_k P_k
+    C_i dT_i/dt = sum_j H_ij (T_j - T_i) + U_i (T_out - T_i)
+                 + sum_{k in inputs feeding i} eta_kz P_k
 
-with ``P_k`` the input power feeding ``zone(input_zones[k])`` and ``T_out``
-the disturbance ``d[:, outdoor_index]`` (extra disturbances are ignored).
+with ``P_k`` the input power, ``eta_kz`` the effective-gain of the edge
+(input k -> zone z, see :mod:`rc_structure`) and ``T_out`` the disturbance
+``d[:, outdoor_index]`` (extra disturbances are ignored).
 Without a disturbance (``nd == 0``) the ``U_i (T_out - T_i)`` term is dropped:
 zones are modelled as *adiabatic* to the outdoor.
 The state is the vector of zone temperatures; outputs are the states.
@@ -13,114 +15,20 @@ The state is the vector of zone temperatures; outputs are the states.
 Because the system is linear and u/d are held constant between grid points,
 each fit evaluates an *exact* discrete-time equivalent:
 
-    x[k+1] = F x[k] + G w[k],   F = expm(A dt),  G = A^-1 (F - I) B
+    x[k+1] = F x[k] + G w[k],   expm([[A·dt, B·dt], [0, 0]]) = [[F, G], [0, I]]
 
 so one simulation is a cheap discrete recursion (``scipy.signal.dlsim``).
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 import numpy as np
 from scipy.linalg import expm
 from scipy.signal import StateSpace, dlsim
 
-from sysidwb.identify.base import ParamInfo, ParamSpec
+from sysidwb.identify.rc_structure import IdentError, RCStructure, param_spec
 
-__all__ = ["RCStructure", "param_spec", "RCModel", "IdentError"]
-
-
-class IdentError(Exception):
-    """Raised when identification inputs are inconsistent."""
-
-
-@dataclass(frozen=True)
-class RCStructure:
-    """Dimensionality and wiring of the RC network.
-
-    ``nd == 0`` is allowed: the zones are then *adiabatic* to the outdoor
-    (no ``U`` parameter, no outdoor input) — a deliberate simplification
-    for datasets without a measured ambient temperature.
-    """
-
-    nz: int  # zones = outputs
-    nu: int  # inputs
-    nd: int  # disturbances (0 = adiabatic zones, outdoor ignored)
-    input_zones: tuple[int, ...] = ()  # input k -> zone index (default: k % nz)
-    outdoor_index: int = 0
-
-    def __post_init__(self) -> None:
-        self.__dict__["input_zones"] = tuple(
-            self.input_zones or [k % self.nz for k in range(self.nu)]
-        )
-        if len(self.input_zones) != self.nu:
-            raise IdentError("input_zones must have one entry per input")
-        if self.nz < 1:
-            raise IdentError("need at least one output (zone)")
-        if self.nd and not 0 <= self.outdoor_index < self.nd:
-            raise IdentError("outdoor_index out of range")
-        if not self.nd:
-            self.__dict__["outdoor_index"] = -1
-
-    def to_dict(self) -> dict:
-        """Serializable structure (session/log)."""
-        return {
-            "nz": self.nz,
-            "nu": self.nu,
-            "nd": self.nd,
-            "input_zones": list(self.input_zones),
-            "outdoor_index": self.outdoor_index,
-        }
-
-    @staticmethod
-    def from_dict(data: dict) -> RCStructure:
-        """Rebuild from :meth:`to_dict` output."""
-        return RCStructure(
-            nz=int(data["nz"]),
-            nu=int(data["nu"]),
-            nd=int(data["nd"]),
-            input_zones=tuple(data.get("input_zones") or ()),
-            outdoor_index=int(data.get("outdoor_index", 0)),
-        )
-
-
-def _pfx(i: int) -> str:
-    return f"zone{i}"
-
-
-def param_spec(st: RCStructure) -> list[ParamSpec]:
-    """Parameter list with physical units and fit bounds.
-
-    - ``C_zonei``: effective thermal capacitance [J/K]
-    - ``U_zonei``: conductance to outdoor (envelope + ventilation) [W/K]
-      — only present when a disturbance is assigned (``nd > 0``)
-    - ``H_zonei_zonej``: inter-zone conductance [W/K] (i < j)
-    - ``eta_inputk``: effective fraction of input power heating its zone [-]
-    """
-    out: list[ParamSpec] = []
-    for i in range(st.nz):
-        out.append(
-            ParamSpec(f"C_{_pfx(i)}", 1e4, 1e9, "J/K", f"capacitance of zone {i}", log=True)
-        )
-    if st.nd:
-        for i in range(st.nz):
-            out.append(
-                ParamSpec(
-                    f"U_{_pfx(i)}", 1e-3, 2e3, "W/K",
-                    f"envelope+ventilation to outdoor, zone {i}",
-                )
-            )
-    for i in range(st.nz):
-        for j in range(i + 1, st.nz):
-            out.append(ParamSpec(f"H_{_pfx(i)}_{_pfx(j)}", 1e-3, 2e3, "W/K", f"coupling {i}<->{j}"))
-    for k in range(st.nu):
-        out.append(
-            ParamSpec(
-                f"eta_input{k}", 0.01, 2.0, "-", f"effective power fraction of input {k}", log=False
-            )
-        )
-    return out
+__all__ = ["RCStructure", "param_spec", "IdentError", "RCModel"]  # re-export structure
 
 
 class RCModel:
@@ -138,19 +46,29 @@ class RCModel:
         return dict(self._values)
 
     @property
-    def params(self) -> dict[str, ParamInfo]:
+    def params(self) -> dict:
         """Parameter infos with physical units and descriptions."""
+        from sysidwb.identify.base import ParamInfo
+
         return {
-            spec.name: ParamInfo(
-                self._values[spec.name], spec.unit, spec.description
-            )
+            spec.name: ParamInfo(self._values[spec.name], spec.unit, spec.description)
             for spec in param_spec(self.structure)
         }
 
     @classmethod
     def from_values(cls, structure: RCStructure, values: dict[str, float]) -> RCModel:
-        """Build a model from plain values (session reload)."""
-        return cls(structure, values)
+        """Build a model from plain values (session reload).
+
+        Migrates legacy parameter names: ``eta_input{k}`` (single-zone
+        wiring, pre-matrix sessions) becomes ``eta_input{k}_zone{z}``.
+        """
+        vals = dict(values)
+        for k, zones in enumerate(structure.input_zones):
+            legacy = f"eta_input{k}"
+            new = f"eta_input{k}_zone{zones[0]}"
+            if legacy in vals and new not in vals:
+                vals[new] = vals.pop(legacy)
+        return cls(structure, vals)
 
     # ------------------------------------------------------------- dynamics
     def _continuous(self) -> tuple[np.ndarray, np.ndarray]:
@@ -161,25 +79,26 @@ class RCModel:
         """
         st = self.structure
         nz = st.nz
-        C = np.array([self._values[f"C_{_pfx(i)}"] for i in range(nz)])
+        C = np.array([self._values[f"C_zone{i}"] for i in range(nz)])
         A = np.zeros((nz, nz))
         for i in range(nz):
             conduct = 0.0
             for j in range(nz):
                 if i == j:
                     continue
-                h = self._values[f"H_{_pfx(min(i, j))}_{_pfx(max(i, j))}"]
+                h = self._values[f"H_zone{min(i, j)}_zone{max(i, j)}"]
                 A[i, j] = h / C[i]
                 conduct += h
             if st.nd:
-                conduct += self._values[f"U_{_pfx(i)}"]
+                conduct += self._values[f"U_zone{i}"]
             A[i, i] = -conduct / C[i]
         B = np.zeros((nz, st.nd + st.nu))
         if st.nd:
             for i in range(nz):
-                B[i, st.outdoor_index] = self._values[f"U_{_pfx(i)}"] / C[i]
-        for k, zone in enumerate(st.input_zones):
-            B[zone, st.nd + k] = self._values[f"eta_input{k}"] / C[zone]
+                B[i, st.outdoor_index] = self._values[f"U_zone{i}"] / C[i]
+        for k, zones in enumerate(st.input_zones):
+            for z in zones:
+                B[z, st.nd + k] = self._values[f"eta_input{k}_zone{z}"] / C[z]
         return A, B
 
     def _discrete(self, dt: float) -> tuple[np.ndarray, np.ndarray]:

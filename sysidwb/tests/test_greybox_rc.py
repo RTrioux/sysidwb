@@ -14,12 +14,14 @@ from sysidwb.tests.conftest import true_params
 def test_param_spec_covers_structure():
     spec = param_spec(RCStructure(nz=2, nu=1, nd=1))
     names = {s.name for s in spec}
-    assert names == {"C_zone0", "C_zone1", "U_zone0", "U_zone1", "H_zone0_zone1", "eta_input0"}
+    assert names == {
+        "C_zone0", "C_zone1", "U_zone0", "U_zone1", "H_zone0_zone1", "eta_input0_zone0"
+    }
 
 
 def test_simulate_exact_discretization():
     """Discrete recursion must match a fine Euler integration of the ODE."""
-    values = {"C_zone0": 1e6, "U_zone0": 10.0, "eta_input0": 1.0}
+    values = {"C_zone0": 1e6, "U_zone0": 10.0, "eta_input0_zone0": 1.0}
     model = RCModel(RCStructure(nz=1, nu=1, nd=1), values)
     dt = 300.0
     t = 1000.0 + dt * np.arange(50)
@@ -36,7 +38,7 @@ def test_simulate_exact_discretization():
 
 def test_simulate_rejects_bad_shapes():
     model = RCModel(RCStructure(nz=1, nu=1, nd=1),
-                    {"C_zone0": 1e6, "U_zone0": 10.0, "eta_input0": 1.0})
+                    {"C_zone0": 1e6, "U_zone0": 10.0, "eta_input0_zone0": 1.0})
     t = np.arange(10.0) * 300
     with pytest.raises(IdentError):
         model.simulate(np.array([1.0]), np.zeros((10, 2)), np.zeros((10, 1)), t)
@@ -67,7 +69,7 @@ def test_recovery_of_known_params(rc_data):
     result = identify_greybox_rc(chunks, settings)
     truth = true_params()
     got = {k: p.value for k, p in result.params.items()}
-    assert got["eta_input0"] == pytest.approx(1.0)  # fixed
+    assert got["eta_input0_zone0"] == pytest.approx(1.0)  # fixed
     assert got["C_zone0"] == pytest.approx(truth["C_zone0"], rel=0.25)
     assert got["U_zone0"] == pytest.approx(truth["U_zone0"], rel=0.25)
     assert got["C_zone1"] == pytest.approx(truth["C_zone1"], rel=0.25)
@@ -130,7 +132,7 @@ def test_adiabatic_fit_without_disturbance():
     settings = IdentifySettings(seed=5, greybox=GreyBoxSettings(n_starts=2, max_nfev=120))
     result = identify_greybox_rc(chunks, settings)
     got = {k: p.value for k, p in result.params.items()}
-    assert set(got) == {"C_zone0", "eta_input0"}  # no U params when adiabatic
+    assert set(got) == {"C_zone0", "eta_input0_zone0"}  # no U params when adiabatic
     assert got["C_zone0"] == pytest.approx(C, rel=0.15)
     assert any("adiabatic" in w for w in result.warnings)
     assert result.metrics.global_rmse < 0.05
@@ -148,3 +150,86 @@ def test_structure_rejects_no_driver_and_bad_outdoor_index():
     # outdoor_index must fall inside the disturbance list when nd > 0
     with pytest.raises(IdentError):
         RCStructure(nz=1, nu=1, nd=1, outdoor_index=3)
+
+
+def test_multi_zone_input_edge():
+    """One input feeding two zones: one gain per edge, both zones react."""
+    st = RCStructure(nz=2, nu=1, nd=0, input_zones=((0, 1),))
+    names = {s.name for s in param_spec(st)}
+    assert names == {"C_zone0", "C_zone1", "H_zone0_zone1",
+                     "eta_input0_zone0", "eta_input0_zone1"}
+    values = {"C_zone0": 1e6, "C_zone1": 2e6, "H_zone0_zone1": 5.0,
+              "eta_input0_zone0": 1.0, "eta_input0_zone1": 1.0}
+    model = RCModel(st, values)
+    t = np.arange(20.0) * 300
+    u_on, u_off = np.ones((20, 1)), np.zeros((20, 1))
+    d = np.empty((20, 0))
+    y_on = model.simulate(np.array([19.0, 19.0]), u_on, d, t)
+    y_off = model.simulate(np.array([19.0, 19.0]), u_off, d, t)
+    # the shared boiler raises both zones (from the first step on)
+    assert (y_on[1:, 0] > y_off[1:, 0]).all()
+    assert (y_on[1:, 1] > y_off[1:, 1]).all()
+
+
+def test_legacy_structure_and_params_migration():
+    """Sessions saved before the wiring matrix load and rebuild fine."""
+    st = RCStructure.from_dict(
+        {"nz": 2, "nu": 2, "nd": 1, "input_zones": [0, 1], "outdoor_index": 0}
+    )
+    assert st.input_zones == ((0,), (1,))
+    model = RCModel.from_values(
+        st,
+        {"C_zone0": 4e6, "C_zone1": 6.5e6, "U_zone0": 32.0, "U_zone1": 21.0,
+         "H_zone0_zone1": 15.0, "eta_input0": 1.0, "eta_input1": 0.9},
+    )
+    assert model.values["eta_input0_zone0"] == 1.0
+    assert model.values["eta_input1_zone1"] == 0.9
+    t = np.arange(10.0) * 300
+    y = model.simulate(np.array([20.0, 19.0]), np.zeros((10, 2)),
+                       np.full((10, 1), 5.0), t)
+    assert y.shape == (10, 2)
+
+
+def test_shared_input_split_is_fitted():
+    """A multi-zone input keeps FREE gains: the power split is recovered.
+
+    One shared boiler heats two adiabatic zones with a hidden 30/70 split;
+    with ``fix_input_gains=True`` the split gains must still be fitted
+    (fixing them at 1 each would inject double the boiler power).
+    """
+    from sysidwb.core.series import Role, TimeSeries
+    from sysidwb.identify.greybox_fit import identify_greybox_rc
+    from sysidwb.tests.conftest import EPOCH
+
+    C, H = 1e7, 60.0
+    split = (0.3, 0.7)
+    dt, n = 300.0, 400
+    t = EPOCH + dt * np.arange(n)
+    hours = (t - EPOCH) % 86400 / 3600.0
+    power = np.where((hours >= 5) & (hours < 11), 2000.0, 0.0)
+    temps = np.zeros((n, 2))
+    temps[0] = [19.0, 19.0]
+    for k in range(n - 1):
+        q0 = split[0] * power[k] / C + H * (temps[k, 1] - temps[k, 0]) / C
+        q1 = split[1] * power[k] / C + H * (temps[k, 0] - temps[k, 1]) / C
+        temps[k + 1] = temps[k] + dt * np.array([q0, q1])
+
+    series = [
+        TimeSeries("t0", t, temps[:, 0], "°C", Role.OUTPUT),
+        TimeSeries("t1", t, temps[:, 1], "°C", Role.OUTPUT),
+        TimeSeries("boiler", t, power, "W", Role.INPUT),
+    ]
+    chunks = build_chunks(
+        series, [TimeWindow(t[0], t[-1])], PreprocessSettings(timestep_s=dt),
+        input_map={"boiler": ["t0", "t1"]},
+    ).chunks
+    assert chunks[0].input_zones == ((0, 1),)
+
+    settings = IdentifySettings(seed=7, greybox=GreyBoxSettings(n_starts=3, max_nfev=250))
+    result = identify_greybox_rc(chunks, settings)
+    got = {k: p.value for k, p in result.params.items()}
+    fraction = got["eta_input0_zone0"] / (
+        got["eta_input0_zone0"] + got["eta_input0_zone1"]
+    )
+    assert fraction == pytest.approx(0.3, rel=0.15)
+    assert not (got["eta_input0_zone0"] == 1.0 and got["eta_input0_zone1"] == 1.0)

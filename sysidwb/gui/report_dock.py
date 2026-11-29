@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import html
+
 from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -62,7 +64,9 @@ class ReportDock(QWidget):
         self._tz = tz
 
     # ---------------------------------------------------------------- display
-    def show_result(self, result: IdentificationResult | None) -> None:
+    def show_result(
+        self, result: IdentificationResult | None, chunks: list | None = None
+    ) -> None:
         """Display an identification result (None clears the report)."""
         self._result = result
         self._params.setRowCount(0)
@@ -76,6 +80,7 @@ class ReportDock(QWidget):
         self._summary.setText(
             f"<b>{result.method}</b> — {result.elapsed_s:.1f} s, "
             f"{fit.get('n_starts', 1)} start(s), cost {fit.get('cost', float('nan')):.3g}"
+            + self._wiring_html(result, chunks)
         )
         for name, p in result.params.items():
             fill_table_row(
@@ -101,6 +106,21 @@ class ReportDock(QWidget):
     def window_label(self, start: float, end: float) -> str:
         """Human label for a window, used in summary rows."""
         return f"{fmt_time(start, self._tz)} → {fmt_time(end, self._tz)}"
+
+    @staticmethod
+    def _wiring_html(result: IdentificationResult, chunks: list | None) -> str:
+        """Wiring lines (grey-box): 'input → zone(s)' resolved per chunk."""
+        if not chunks or result.method != "greybox-rc-output-error":
+            return ""
+        first = chunks[0]
+        lines = []
+        for name, zones in zip(first.inputs, first.input_zones, strict=False):
+            targets = "+".join(first.outputs[z] for z in zones) or "—"
+            lines.append(f"{name} → {targets}")
+        if not lines:
+            return ""
+        joined = "<br>".join(html.escape(line) for line in lines)
+        return f"<br><b>wiring:</b> {joined}"
 
     def _export_params(self) -> None:
         if self._result is None:

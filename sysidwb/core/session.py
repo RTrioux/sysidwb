@@ -38,6 +38,7 @@ class SeriesMeta:
     role: Role = Role.UNUSED
     unit: str | None = None
     panel: int | None = None
+    zones: list[str] | None = None  # inputs: output names this input heats
 
 
 @dataclass
@@ -68,13 +69,24 @@ class SessionError(Exception):
     """Raised on unreadable/invalid session files."""
 
 
-def session_from_series(series: list[TimeSeries], panels: dict[str, int | None]) -> SessionData:
+def session_from_series(
+    series: list[TimeSeries],
+    panels: dict[str, int | None],
+    input_map: dict[str, list[str]] | None = None,
+) -> SessionData:
     """Build the series-meta part of a session from GUI state."""
-    return SessionData(series=[_meta(s, panels.get(s.name)) for s in series])
+    return SessionData(
+        series=[
+            _meta(s, panels.get(s.name), (input_map or {}).get(s.name)) for s in series
+        ]
+    )
 
 
-def _meta(s: TimeSeries, panel: int | None) -> SeriesMeta:
-    return SeriesMeta(name=s.name, role=s.role, unit=s.unit, panel=panel)
+def _meta(s: TimeSeries, panel: int | None, zones: list[str] | None) -> SeriesMeta:
+    return SeriesMeta(
+        name=s.name, role=s.role, unit=s.unit, panel=panel,
+        zones=list(zones) if zones else None,
+    )
 
 
 # ------------------------------------------------------------------ (de)serial
@@ -102,6 +114,7 @@ def _session_from_dict(data: dict) -> SessionData:
             role=Role(m.get("role", "unused")),
             unit=m.get("unit"),
             panel=m.get("panel"),
+            zones=m.get("zones") or None,
         )
         for m in data.get("series", [])
     ]

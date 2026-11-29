@@ -35,7 +35,9 @@ class SessionIO:
     # -------------------------------------------------------------------- save
     def data(self) -> SessionData:
         """Build a SessionData snapshot of the current GUI state."""
-        session = session_from_series(self.win.series, self.win.panel_assignment())
+        session = session_from_series(
+            self.win.series, self.win.panel_assignment(), self.win.input_zone_map()
+        )
         session.source = str(self.win.source.path) if self.win.source else None
         session.source_format = self.win.source.format if self.win.source else None
         session.windows = [w.as_window for w in self.win.model.windows()]
@@ -93,6 +95,9 @@ class SessionIO:
             self.win.apply_import(
                 ImportResult(series, source, session.source_format or "embedded")
             )
+            self.win.restore_input_map(
+                {m.name: (m.zones or []) for m in session.series}
+            )
             for w in session.windows:
                 self.win.model.add(w.start, w.end)
             if session.model is not None:
@@ -106,7 +111,10 @@ class SessionIO:
         try:
             spec = get_method(record.method)
             model = spec.rebuild(record.structure, record.params)
-            build = build_chunks(self.win.series, self.win.model.effective(), self.win.pre)
+            build = build_chunks(
+                self.win.series, self.win.model.effective(), self.win.pre,
+                input_map=self.win.input_zone_map(),
+            )
             sims = {
                 c.index: model.simulate(c.y_matrix()[0], c.u_matrix(), c.d_matrix(), c.t)
                 for c in build.chunks
@@ -121,7 +129,7 @@ class SessionIO:
                 warnings=list(build.warnings),
             )
             self.win.last_chunks = build.chunks
-            self.win.report_dock.show_result(result)
+            self.win.report_dock.show_result(result, build.chunks)
             stack.clear_overlays()
             for chunk in build.chunks:
                 sim = sims.get(chunk.index)

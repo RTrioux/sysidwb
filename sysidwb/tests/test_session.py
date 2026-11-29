@@ -101,3 +101,16 @@ def test_invalid_session_file(tmp_path):
 
     with pytest.raises(SessionError):
         load_session(bad)
+
+
+def test_session_wiring_roundtrip(tmp_path, rc_data):
+    """The input->zone map survives save/load."""
+    input_map = {"power_salon": ["temp_chambre"], "power_chambre": ["temp_salon", "temp_chambre"]}
+    panels = {s.name: i for i, s in enumerate(rc_data)}
+    session = session_from_series(rc_data, panels, input_map)
+    path = save_session(tmp_path / "session.json", session, rc_data, embed=True)
+    loaded, _series, _warn = load_session(path)
+    zones = {m.name: m.zones for m in loaded.series}
+    assert zones["power_salon"] == ["temp_chambre"]
+    assert zones["power_chambre"] == ["temp_salon", "temp_chambre"]
+    assert zones["temp_salon"] is None  # outputs carry no wiring

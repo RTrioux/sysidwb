@@ -138,12 +138,34 @@ deterministic.
 
 > **Identifiability note.** With only measured temperatures and powers, RC models
 > have a scale degeneracy: `(C, U, H, η)` scaled by a common factor gives identical
-> dynamics. By default the input gains are therefore **fixed at η = 1** (resistive
-> heaters: all electrical power becomes heat), which makes `C`, `U` and `H`
-> identifiable. Priors (Settings → priors in the session JSON) offer a soft
-> alternative.
+> dynamics. By default the gains of inputs mapped to a **single** zone are
+> therefore **fixed at η = 1** (resistive heaters: all electrical power becomes
+> heat), which makes `C`, `U` and `H` identifiable. Inputs heating *several*
+> zones keep free gains — their split is unknown and must be fitted. Priors
+> (Settings → priors in the session JSON) offer a soft alternative.
 
-Planned methods with the same interface: `arx`, `state-space`, `transfer-function`.
+### Input → zone wiring
+
+The grey-box RC model needs to know which heater heats which room.
+**Identification → Model wiring…** opens a checkbox matrix (rows = inputs,
+columns = output zones): one input may heat several zones (shared boiler),
+each edge carries its own effective gain `eta_inputK_zoneZ`. Without an
+explicit map the wiring is **positional** (k-th input heats the k-th output,
+`k % n_zones`) — running the grey-box method without a map asks for
+confirmation and offers the black-box alternative. The resolved wiring is
+shown in the report, saved in the session and exported with the model.
+
+### Black-box method: `arx`
+
+For data-driven identification without any wiring: first-order linear
+state-space `x[k+1] = A·x[k] + Bu·u[k] + Bd·d[k] + c` (one state per output),
+fitted by **closed-form least squares** (deterministic, no multi-start).
+Every input may influence every output — the matrices are learned from data.
+Caveats: the fit criterion is one-step prediction (simulated overlays may
+drift over long horizons) and the matrices depend on the timestep (re-identify
+after changing it). Parameters have no physical meaning.
+
+Planned methods with the same interface: `state-space`, `transfer-function`.
 
 ## Reproducibility
 
@@ -155,7 +177,7 @@ the session file.
 ## Tests
 
 ```bash
-pytest   # 52 tests, headless
+pytest   # 92 tests, headless
 ```
 
 Synthetic RC systems with known `C/U/H/η` are recovered within tolerance

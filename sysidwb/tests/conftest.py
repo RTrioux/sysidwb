@@ -50,8 +50,8 @@ def true_params() -> dict[str, float]:
         "U_zone0": 32.0,
         "U_zone1": 21.0,
         "H_zone0_zone1": 15.0,
-        "eta_input0": 1.0,
-        "eta_input1": 1.0,
+        "eta_input0_zone0": 1.0,
+        "eta_input1_zone1": 1.0,
     }
 
 

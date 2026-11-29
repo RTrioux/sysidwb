@@ -73,10 +73,11 @@ def test_registry_dispatch_and_logging(rc_data, isolated_app_data):
     ).chunks
     names = [spec.name for spec in available_methods()]
     assert "greybox-rc-output-error" in names
+    assert "arx" in names  # black-box method is registered
     from sysidwb.identify.registry import UnknownMethodError
 
     with pytest.raises(UnknownMethodError):
-        get_method("arx")  # placeholder methods are not registered yet
+        get_method("state-space")  # placeholder methods are not registered yet
     result = run_identification(
         chunks,
         IdentifySettings(seed=1, greybox=GreyBoxSettings(n_starts=1, max_nfev=50)),

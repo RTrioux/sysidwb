@@ -96,7 +96,8 @@ def run_identification(
 
 # ----------------------------------------------------------------- default
 def _register_default() -> None:
-    """Register the built-in grey-box RC method."""
+    """Register the built-in methods (grey-box RC + black-box ARX)."""
+    from sysidwb.identify.arx import identify_arx, rebuild_arx
     from sysidwb.identify.greybox_fit import identify_greybox_rc, rebuild_greybox
 
     register_method(
@@ -105,6 +106,15 @@ def _register_default() -> None:
             description="physical RC network (1R1C per zone), output-error fit",
             identify=identify_greybox_rc,
             rebuild=rebuild_greybox,
+        )
+    )
+    register_method(
+        MethodSpec(
+            name="arx",
+            description="black-box linear state-space, one-step least squares "
+            "(no wiring needed)",
+            identify=identify_arx,
+            rebuild=rebuild_arx,
         )
     )
 

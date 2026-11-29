@@ -15,7 +15,7 @@ from sysidwb.core.windows import TimeWindow
 from sysidwb.preprocess.cut import slice_window
 from sysidwb.preprocess.settings import NanPolicy, PreprocessSettings
 
-__all__ = ["Chunk", "BuildResult", "build_chunks", "export_chunks"]
+__all__ = ["Chunk", "BuildResult", "build_chunks"]
 
 
 @dataclass
@@ -38,6 +38,7 @@ class Chunk:
     outputs: list[str] = field(default_factory=list)
     inputs: list[str] = field(default_factory=list)
     disturbs: list[str] = field(default_factory=list)
+    input_zones: tuple[tuple[int, ...], ...] = ()  # input k -> zone indices
 
     def __post_init__(self) -> None:
         self.outputs = self.outputs or list(self.y)
@@ -116,6 +117,7 @@ class Chunk:
             "roles": {k: r.value for k, r in self.roles.items()},
             "outputs": self.outputs,
             "inputs": self.inputs,
+            "input_zones": [list(z) for z in self.input_zones],
             "disturbs": self.disturbs,
             "source": self.source,
         }
@@ -136,16 +138,44 @@ class BuildResult:
     skipped: dict[int, str]  # window index -> reason
 
 
+def _resolve_wiring(
+    inputs: list[str], outputs: list[str], input_map: dict[str, list[str]] | None,
+    warnings: list[str],
+) -> tuple[tuple[tuple[int, ...], ...], list[str]]:
+    """Resolve the user's input->zone map to indices (one per input).
+
+    Missing/unknown targets fall back to the positional default
+    (input ``k`` -> zone ``k % n_zones``) with a warning.
+    """
+    wiring: list[tuple[int, ...]] = []
+    bad: set[str] = set()
+    for k, name in enumerate(inputs):
+        targets = (input_map or {}).get(name) or []
+        zones = tuple(outputs.index(t) for t in targets if t in outputs)
+        bad.update(t for t in targets if t not in outputs)
+        wiring.append(zones or (k % len(outputs),) if outputs else ())
+    if bad:
+        warnings.append(
+            "wiring map targets not assigned as outputs: "
+            + ", ".join(sorted(bad))
+            + " — those inputs fall back to positional wiring"
+        )
+    return tuple(wiring), sorted(bad)
+
+
 def build_chunks(
     series: list[TimeSeries],
     windows: list[TimeWindow],
     settings: PreprocessSettings,
     source: str = "",
+    input_map: dict[str, list[str]] | None = None,
 ) -> BuildResult:
     """Build one :class:`Chunk` per window (ZOH resample on a uniform grid).
 
     Series with role UNUSED are ignored.  Windows whose data is unusable
     (a signal never sampled inside) are skipped with a reason.
+    ``input_map``: input series name -> output series names it heats
+    (empty/unset entries default to positional wiring).
     """
     used = [s for s in series if s.role is not Role.UNUSED]
     outputs = [s.name for s in series if s.role is Role.OUTPUT]
@@ -154,6 +184,7 @@ def build_chunks(
     warnings: list[str] = []
     if not outputs:
         return BuildResult([], ["no output (y) series assigned"], {})
+    wiring, _bad = _resolve_wiring(inputs, outputs, input_map, warnings)
 
     roles = {s.name: s.role for s in used}
     chunks: list[Chunk] = []
@@ -200,46 +231,10 @@ def build_chunks(
                 outputs=outputs,
                 inputs=inputs,
                 disturbs=disturbs,
+                input_zones=wiring,
             )
         )
     if not chunks and windows:
         warnings.append("no usable window — check roles and window bounds")
     return BuildResult(chunks, warnings, skipped)
 
-
-def export_chunks(
-    chunks: list[Chunk],
-    directory: str | Path,
-    fmt: str = "csv",
-    tz: str = "UTC",
-) -> list[Path]:
-    """Write one file per chunk + a ``chunks_manifest.json``; return file paths."""
-    directory = Path(directory)
-    directory.mkdir(parents=True, exist_ok=True)
-    paths: list[Path] = []
-    for chunk in chunks:
-        stamp = dt.datetime.fromtimestamp(chunk.window.start, dt.UTC)
-        path = directory / f"chunk_{chunk.index:02d}_{stamp.strftime('%Y%m%dT%H%M%SZ')}.{fmt}"
-        if fmt == "csv":
-            chunk.save_csv(path, tz)
-        elif fmt in ("h5", "hdf5"):
-            chunk.save_hdf5(path, tz)
-        else:
-            raise ValueError(f"unknown chunk export format: {fmt}")
-        paths.append(path)
-    manifest = [
-        {
-            "file": p.name,
-            "window": [c.window.start, c.window.end],
-            "effective_window": [c.effective_window.start, c.effective_window.end],
-            "timestep_s": c.dt,
-            "outputs": c.outputs,
-            "inputs": c.inputs,
-            "disturbances": c.disturbs,
-        }
-        for p, c in zip(paths, chunks, strict=True)
-    ]
-    (directory / "chunks_manifest.json").write_text(
-        json.dumps(manifest, indent=2), encoding="utf-8"
-    )
-    return paths
