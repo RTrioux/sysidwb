@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtWidgets import QMessageBox, QProgressDialog
+from PyQt6.QtWidgets import QApplication, QMessageBox, QProgressDialog
 
 from sysidwb.core.series import Role
 from sysidwb.core.session import ModelRecord
@@ -35,13 +35,15 @@ class RunController:
 
     # -------------------------------------------------------------------- run
     def run(self) -> None:
-        """Start identification in a worker thread with a progress dialog."""
+        """Start identification in a worker thread with visible progress."""
         if self.worker is not None:
             return
         if (error := self._validate()) is not None:
             QMessageBox.information(self.win, "Identification", error)
             return
         self.win.act["run"].setEnabled(False)
+        self.win.status("identification running…")
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
         self.worker = IdentWorker(
             self.win.series,
             self.win.model.effective(),
@@ -52,8 +54,13 @@ class RunController:
         self.worker.sig_progress.connect(self._on_progress)
         self.worker.sig_done.connect(self._on_done)
         self.worker.sig_failed.connect(self._on_failed)
-        self.progress = QProgressDialog("Identifying…", "Cancel", 0, 100, self.win)
+        self.progress = QProgressDialog("Resampling windows…", "Cancel", 0, 100, self.win)
+        self.progress.setWindowTitle("Identification")
         self.progress.setWindowModality(Qt.WindowModality.WindowModal)
+        self.progress.setMinimumDuration(0)  # show immediately: visible feedback
+        self.progress.setAutoClose(False)
+        self.progress.setValue(0)
+        self.progress.show()
         self.progress.canceled.connect(self.worker.cancel)
         self.worker.start()
 
@@ -116,6 +123,7 @@ class RunController:
 
     def _finish(self) -> None:
         self.win.act["run"].setEnabled(True)
+        QApplication.restoreOverrideCursor()
         if self.progress:
             self.progress.close()
             self.progress = None

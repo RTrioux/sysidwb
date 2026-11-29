@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PyQt6.QtGui import QAction, QKeySequence, QShortcut
+from PyQt6.QtGui import QAction, QActionGroup, QKeySequence, QShortcut
 from PyQt6.QtWidgets import QMenuBar, QToolBar
 
 from sysidwb.gui.widgets import add_menu, make_action
@@ -44,7 +44,7 @@ def build_actions(win) -> dict[str, QAction]:
         tooltip="Pre-processing and identification settings",
     )
 
-    # view / interaction modes -----------------------------------------------
+    # view / interaction tools ----------------------------------------------
     act["add_panel"] = make_action(
         win, "Add &plot panel", win._add_panel, shortcut="Ctrl+P",
         tooltip="Append a stacked plot panel",
@@ -53,12 +53,18 @@ def build_actions(win) -> dict[str, QAction]:
         win, "&Reset zoom", win._reset_zoom, shortcut="Ctrl+0",
         tooltip="Fit all series horizontally",
     )
-    # drawing windows is the default left-drag behavior: no button for it.
+    act["select_window"] = make_action(
+        win, "Select &window", None, checkable=True,
+        tooltip="Tool: drag on the plots to select a time window (W). "
+                "Esc or click again to return to pan.",
+    )
+    act["select_window"].setShortcut(QKeySequence("W"))
+    act["select_window"].toggled.connect(win.stack.set_select_mode)
     act["zoom_in"] = make_action(
         win, "Zoom in &X", None, checkable=True,
-        tooltip="Zoom tool: drag to rubber-band the zoom range; a single "
-                "click zooms 2x around the click. Esc or click again to go "
-                "back to window drawing.",
+        tooltip="Tool: drag to rubber-band the zoom range; a single click "
+                "zooms 2x around the click (Ctrl++). Esc or click again to "
+                "return to pan.",
     )
     act["zoom_in"].setShortcut(QKeySequence("Ctrl++"))
     act["zoom_in"].toggled.connect(win.stack.set_zoom_mode)
@@ -73,10 +79,17 @@ def build_actions(win) -> dict[str, QAction]:
     act["theme"].setChecked(True)
     act["theme"].toggled.connect(win._toggle_theme)
     QShortcut(QKeySequence("Del"), win).activated.connect(win._remove_selected)
-    # Esc always returns to the default mode (drawing windows)
-    QShortcut(QKeySequence("Esc"), win).activated.connect(
-        lambda: win.act["zoom_in"].setChecked(False)
-    )
+    # the two tools are mutually exclusive; Esc always returns to pan
+    group = QActionGroup(win)
+    group.setExclusive(True)
+    group.addAction(act["select_window"])
+    group.addAction(act["zoom_in"])
+
+    def _esc_to_pan() -> None:
+        act["select_window"].setChecked(False)
+        act["zoom_in"].setChecked(False)
+
+    QShortcut(QKeySequence("Esc"), win).activated.connect(_esc_to_pan)
 
     # menus ------------------------------------------------------------------
     add_menu(
@@ -88,20 +101,20 @@ def build_actions(win) -> dict[str, QAction]:
     add_menu(
         bar, "&View",
         [
-            act["zoom_in"], act["zoom_out"], act["reset_zoom"],
+            act["select_window"], act["zoom_in"], act["zoom_out"], act["reset_zoom"],
             act["add_panel"], act["theme"], "-",
             *[win.docks[name].toggleViewAction() for name in win.docks],
         ],
     )
 
     # toolbar ------------------------------------------------------------------
-    toolbar = QToolBar("Interaction")
-    toolbar.setObjectName("interaction_toolbar")
+    toolbar = QToolBar("Tools")
+    toolbar.setObjectName("tools_toolbar")
     toolbar.setMovable(False)
     for action in (
         act["run"],
         None,
-        act["zoom_in"], act["zoom_out"], act["reset_zoom"],
+        act["select_window"], act["zoom_in"], act["zoom_out"], act["reset_zoom"],
         None,
         act["add_panel"], act["theme"],
     ):

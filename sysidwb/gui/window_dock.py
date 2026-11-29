@@ -62,6 +62,14 @@ class WindowDock(QWidget):
         model.sig_selection_changed.connect(self._on_selection)
         self.refresh(model.windows())
 
+    def attach_tool_action(self, action) -> None:
+        """Add a checkable tool button (e.g. "Select window") next to Add."""
+        from PyQt6.QtWidgets import QToolButton
+
+        button = QToolButton()
+        button.setDefaultAction(action)  # shares check state + shortcut
+        self.layout().itemAt(1).layout().insertWidget(1, button)
+
     # ------------------------------------------------------------------ update
     def refresh(self, windows: list[GWindow]) -> None:
         """Rebuild the table from the model."""

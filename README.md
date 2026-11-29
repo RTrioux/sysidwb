@@ -27,33 +27,36 @@ pandas-HDF5 import).
 ## Workflow
 
 1. **File → Import data** (`Ctrl+I`): CSV/HDF5/JSON. Every series imports with role
-   **unused** — assign roles yourself in the *Signals & roles* dock (colored badges:
-   output y / input u / disturbance d).
+   **unused** and a guessed display unit (editable in the *Unit* column of the
+   Signals & roles dock). Assign roles yourself (output y / input u / disturbance d).
 2. Series are drawn as **zero-order-hold stairs** (no interpolation), one panel each,
    horizontally synchronized. **The mouse wheel scrolls the stack vertically**
-   (never zooms). **Middle-drag pans** any panel.
-3. **Drawing time windows is the default interaction**: left-drag on an empty plot
-   area creates a window. Near a window edge the cursor becomes ↔ and dragging
-   resizes that boundary live; dragging **inside** a window pans the signals (it
-   never moves the window). Click a window to select it (highlighted on every
-   panel), `Del` removes it; overlapping/touching windows merge automatically;
-   edits are undoable (`Ctrl+Z`/`Ctrl+Y`). With no window, the whole loaded range
-   is used.
-4. **X zoom** is explicit, MATLAB-style, from the toolbar / View menu:
-   - *Zoom in X* (toggle, `Ctrl++`): the cursor becomes ↔ — **drag a range** to
-     rubber-band the zoom, or **single-click** to zoom 2× around the click. Press
-     `Esc` or click the button again to return to window drawing;
-   - *Zoom out X* (`Ctrl+-`): zooms out 2× around the view center;
-   - *Reset zoom* (`Ctrl+0`).
-5. **Identification → Run identification** (`F5`): the windows are cut and resampled
+   (never zooms). **Left-drag pans** (middle-drag too).
+3. **Time windows**: default interactions without any tool active:
+   - drag on a *window edge* (cursor ↔) resizes that boundary live — both shrink
+     and extend; dragging **inside** a window pans the signals (the window never
+     moves); clicking a window selects it (highlighted everywhere);
+   - **Select window** tool (toolbar, dock button "Select window" next to
+     "Add at view", or `W`): drag on the plots to select a new time window;
+   - `Del` removes the selected window; overlapping/touching windows merge
+     automatically; edits are undoable (`Ctrl+Z`/`Ctrl+Y`);
+   - with no window, the whole loaded range is used.
+4. **X zoom** is explicit, MATLAB-style:
+   - *Zoom in X* (toggle, `Ctrl++`): drag a rubber band, or single-click to zoom
+     2× around the click;
+   - *Zoom out X* (`Ctrl+-`): 2× out around the view center; *Reset zoom* (`Ctrl+0`);
+   - **`Esc` always returns to pan** (from either tool).
+5. **Identification → Run identification** (`F5`): windows are cut and resampled
    (ZOH) on a uniform grid, the model is fitted by output-error minimization in a
-   worker thread, and the simulated output is overlaid **for every window** —
-   dashed segments in a fixed amber color distinct from any data series — each
-   initialized at its window's start. The report dock shows parameters with physical
-   units and per-window/global RMSE and bias.
+   worker thread — a **progress dialog appears immediately** and updates at every
+   solver evaluation ("start 2/3 — evaluation 87"), cancel anytime — then the
+   simulated output is overlaid **for every window** (dashed amber segments) each
+   initialized at its window's start. The report dock shows parameters with
+   physical units and per-window/global RMSE and bias.
 6. **File → Save/Open session** (`Ctrl+S`/`Ctrl+O`): lossless JSON round-trip of
-   data (reference or embedded), roles, panels, windows, settings and the identified
-   model. **Identification → Export chunks** writes the pre-processed windows.
+   data (reference or embedded), roles, units, panels, windows, settings and the
+   identified model. **Identification → Export chunks** writes the pre-processed
+   windows.
 
 ## Data formats
 

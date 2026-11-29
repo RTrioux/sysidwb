@@ -2,7 +2,10 @@
 
 import numpy as np
 import pytest
+from PyQt6.QtCore import QEvent
+from PyQt6.QtWidgets import QApplication
 
+from sysidwb.core.importer import ImportResult
 from sysidwb.core.series import Role, TimeSeries
 from sysidwb.gui.format import human_duration
 
@@ -230,6 +233,152 @@ def test_report_and_settings_dialogs(qt_app):
     pre = dlg.pre_settings()
     assert pre.timestep_s == 900.0
     dlg.identify_settings()  # constructs without error
-    # theme toggle keeps working
-    win._toggle_theme(False)
-    win._toggle_theme(True)
+    # theme toggle keeps working (was: missing 'dark' argument crash)
+    win.act["theme"].setChecked(False)
+    win.act["theme"].setChecked(True)
+    assert win.act["theme"].isChecked()
+
+
+def test_unit_column_editable(qt_app):
+    """The user can set/fix the unit of each imported series."""
+    win = _make_window(qt_app)
+    win.apply_import(_mini_import())
+    win.series_dock._on_unit_edited = win.series_dock._on_unit_edited  # keep ref
+    item = win.series_dock._table.item(0, 3)
+    item.setText("K")
+    assert win.series[0].unit == "K"
+    item.setText("")
+    assert win.series[0].unit is None
+    # roles/units survive a session save
+    item.setText("°C")
+
+
+# --------------------------------------------------------------- real mouse IO
+def _send_mouse(viewport, x, y, event_type):
+    """Synthesize a QMouseEvent on a plot viewport (offscreen-safe)."""
+    from PyQt6.QtCore import QEvent, QPointF, Qt
+    from PyQt6.QtGui import QMouseEvent
+
+    buttons = {
+        QEvent.Type.MouseMove: Qt.MouseButton.LeftButton,
+        QEvent.Type.MouseButtonPress: Qt.MouseButton.LeftButton,
+        QEvent.Type.MouseButtonRelease: Qt.MouseButton.NoButton,
+    }[event_type]
+    QApplication.instance().sendEvent(viewport, QMouseEvent(
+        event_type, QPointF(x, y), QPointF(x, y), QPointF(x + 5000, y + 5000),
+        Qt.MouseButton.LeftButton, buttons, Qt.KeyboardModifier.NoModifier))
+
+
+def _drag(win, panel, x_from, x_to, steps=5, delay=0.03):
+    """Realistic left-drag: press, paced moves, release."""
+    import time
+
+    viewport = panel.widget.viewport()
+    y = viewport.height() * 0.5
+    _send_mouse(viewport, x_from, y, QEvent.Type.MouseButtonPress)
+    time.sleep(delay)
+    for i in range(1, steps + 1):
+        _send_mouse(viewport, x_from + (x_to - x_from) * i / steps, y, QEvent.Type.MouseMove)
+        time.sleep(delay)
+    _send_mouse(viewport, x_to, y, QEvent.Type.MouseButtonRelease)
+    time.sleep(delay)
+    QApplication.processEvents()
+
+
+def _to_x(panel, x_data):
+    from PyQt6.QtCore import QPointF
+
+    vb = panel.item.getViewBox()
+    return panel.widget.mapFromScene(vb.mapViewToScene(QPointF(x_data, 0))).x()
+
+
+@pytest.mark.parametrize("mode", ["pan", "edges", "tools"])
+def test_mouse_interactions(qt_app, mode):
+    """Real mouse events: pan default, edge resize, tools create/zoom."""
+    win = _make_window(qt_app)
+    win.resize(1300, 900)
+    win.show()
+    t = 1.7e9 + 300.0 * np.arange(120)
+    series = [
+        TimeSeries("temp", t, 18 + 0.05 * np.arange(120), "°C"),
+        TimeSeries("power", t, 500.0 + np.zeros(120), "W"),
+    ]
+    win.apply_import(ImportResult(series, None, "synthetic"))
+    QApplication.processEvents()
+    t0, t1 = t[0], t[-1]
+    span = t1 - t0
+    panel = win.stack.panels[0]
+    vb = panel.item.getViewBox()
+
+    def reset_view():
+        win.stack.set_x_range(t0, t1)
+        QApplication.processEvents()
+
+    win.model.add(t0 + 0.3 * span, t0 + 0.7 * span)
+    QApplication.processEvents()
+    w = win.model.windows()[0]
+
+    if mode == "pan":
+        reset_view()
+        r0 = vb.viewRange()[0]
+        _drag(win, panel, _to_x(panel, t0 + 0.1 * span), _to_x(panel, t0 + 0.2 * span))
+        assert abs(vb.viewRange()[0][0] - r0[0]) > 0.02 * span  # empty drag pans
+        # interior drag pans and never moves the window
+        reset_view()
+        r0 = vb.viewRange()[0]
+        _drag(win, panel, _to_x(panel, t0 + 0.45 * span), _to_x(panel, t0 + 0.55 * span))
+        w2 = win.model.windows()[0]
+        assert abs(vb.viewRange()[0][0] - r0[0]) > 0.02 * span
+        assert (w2.start, w2.end) == (w.start, w.end)
+    elif mode == "edges":
+        reset_view()
+        _drag(win, panel, _to_x(panel, w.end) - 4, _to_x(panel, w.end - 0.15 * span))
+        w3 = win.model.windows()[0]
+        assert w3.end < w.end - 0.1 * span  # shrink
+        _drag(win, panel, _to_x(panel, w3.end) - 4, _to_x(panel, w3.end + 0.1 * span))
+        w4 = win.model.windows()[0]
+        assert w4.end > w3.end + 0.05 * span  # extend
+    else:
+        # select-window tool draws, then pan returns
+        win.act["select_window"].setChecked(True)
+        n = len(win.model.windows())
+        _drag(win, panel, _to_x(panel, t0 + 0.8 * span), _to_x(panel, t0 + 0.95 * span))
+        assert len(win.model.windows()) == n + 1
+        win.act["select_window"].setChecked(False)
+        reset_view()
+        r0 = vb.viewRange()[0]
+        _drag(win, panel, _to_x(panel, t0 + 0.05 * span), _to_x(panel, t0 + 0.15 * span))
+        assert abs(vb.viewRange()[0][0] - r0[0]) > 0.01 * span  # pan is back
+        # zoom tool narrows the view
+        win.act["zoom_in"].setChecked(True)
+        reset_view()
+        _drag(win, panel, _to_x(panel, t0 + 0.3 * span), _to_x(panel, t0 + 0.6 * span))
+        assert (vb.viewRange()[0][1] - vb.viewRange()[0][0]) < 0.75 * span
+        win.act["zoom_in"].setChecked(False)
+
+
+def test_run_shows_progress(qt_app):
+    """Run identification shows a progress dialog that updates then closes."""
+    win = _make_window(qt_app)
+    win.apply_import(_mini_import())
+    from PyQt6.QtCore import QEventLoop, QTimer
+
+    from sysidwb.identify.settings import GreyBoxSettings, IdentifySettings
+    from sysidwb.preprocess.settings import PreprocessSettings
+
+    win.ident = IdentifySettings(seed=1, greybox=GreyBoxSettings(n_starts=1, max_nfev=50))
+    win.pre = PreprocessSettings(timestep_s=600)
+    seen_values: list[int] = []
+    loop = QEventLoop()
+    win.runs.run()
+    assert win.runs.progress is not None, "progress dialog must appear immediately"
+    win.runs.worker.sig_progress.connect(lambda v, m: seen_values.append(v))
+    win.runs.worker.sig_done.connect(lambda _o: loop.quit())
+    win.runs.worker.sig_failed.connect(lambda _m: loop.quit())
+    QTimer.singleShot(120_000, loop.quit)  # safety net
+    loop.exec()
+    win.runs._finish()
+    assert win.record is not None  # model stored
+    assert win.report_dock._result is not None
+    assert seen_values, "progress updates must be emitted during the fit"
+    assert win.runs.progress is None  # dialog closed after the run

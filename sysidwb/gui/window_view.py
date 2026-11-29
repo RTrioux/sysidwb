@@ -1,13 +1,13 @@
 """Interactive window regions drawn on every plot panel.
 
-Interaction model (as requested):
+Interaction model (pan is the default, tools are explicit):
 
-- dragging **inside** a window does *not* move it: the event falls through
-  to the view box so the signals pan as usual;
-- dragging **near an edge** (cursor becomes <->) resizes that edge only,
-  live, committed on release (overlaps merge then);
-- clicking a region selects the window; ``Del`` removes the selection;
-- draw mode: drag on an empty plot area to create a window (rubber region).
+- default mode: left-drag pans (empty area *and* inside windows);
+  near an edge (cursor becomes <->) the drag resizes that boundary live,
+  committed on release (overlaps merge then); click selects the window;
+- when a tool is active ("Select window" or "Zoom in X"), the tool wins
+  everywhere and regions stay passive;
+- middle-drag always pans.
 """
 
 from __future__ import annotations
@@ -30,14 +30,17 @@ class WindowRegion(pg.LinearRegionItem):
     """A time window on one panel: edge-resizable, interior pans, click selects."""
 
     sig_clicked = pyqtSignal(int)
-    sig_edge_changed = pyqtSignal(int, float, float)  # wid, start, end (live)
+    sig_edge_changed = pyqtSignal(int, float, float)  # wid, start, end (on release)
 
     def __init__(self, wid: int, start: float, end: float) -> None:
         super().__init__(
             values=(start, end), orientation="vertical", movable=False, brush=pg.mkBrush(*BRUSH)
         )
         self.wid = wid
-        self.setZValue(-5)
+        # NOTE: do NOT use a negative z here. pyqtgraph dispatches drag events
+        # by absolute z-value; a region below the ViewBox's z would never
+        # receive them (the ViewBox accepts all buttons and would grab first).
+        self.setZValue(0)
         self._edge: int | None = None
         self.set_selected(False)
 
@@ -52,32 +55,42 @@ class WindowRegion(pg.LinearRegionItem):
             line.setHoverPen(pg.mkPen(HOVER, width=2))
 
     # ------------------------------------------------------ edge management
-    def _px(self, dx_data: float) -> float:
-        """Convert a data-coordinate distance to screen pixels."""
+    def _pad_data(self) -> float:
+        """EDGE_PX converted to data units (0 when no view is attached)."""
         vb = self.getViewBox()
         if vb is None:
-            return 1e9
+            return 0.0
         rect = vb.viewRect()
-        if rect.width() <= 0:
-            return 1e9
-        return abs(dx_data) * vb.width() / rect.width()
+        if rect.width() <= 0 or vb.width() <= 0:
+            return 0.0
+        return EDGE_PX * rect.width() / vb.width()
 
     def edge_at(self, x: float) -> int | None:
-        """Index of the edge within grab distance of ``x`` (None = interior)."""
+        """Index of the edge within grab distance of ``x`` (None = interior).
+
+        Note: Qt hit-testing only offers the region for points *inside* its
+        bounding rect, so edges are grabbed from the inside (the hover cursor
+        shows <-> exactly there); pressing outside pans.
+        """
         start, end = self.getRegion()
-        if self._px(x - start) <= EDGE_PX:
+        pad = self._pad_data()
+        if abs(x - start) <= pad:
             return 0
-        if self._px(x - end) <= EDGE_PX:
+        if abs(x - end) <= pad:
             return 1
         return None
 
     # ------------------------------------------------------------ interaction
+    def _tool_active(self) -> bool:
+        """True while the select-window or zoom tool is toggled on."""
+        vb = self.getViewBox()
+        return bool(getattr(vb, "select_mode", False) or getattr(vb, "zoom_mode", False))
+
     def mouseDragEvent(self, ev):  # noqa: N802 (pyqtgraph API)
         if ev.button() != Qt.MouseButton.LeftButton:
             return super().mouseDragEvent(ev)
-        vb = self.getViewBox()
-        if getattr(vb, "zoom_mode", False):
-            return super().mouseDragEvent(ev)  # zoom tool has priority
+        if self._tool_active():
+            return super().mouseDragEvent(ev)  # tools have priority over regions
         if ev.isStart():
             self._edge = self.edge_at(ev.buttonDownPos().x())
         if self._edge is not None:
@@ -111,9 +124,8 @@ class WindowRegion(pg.LinearRegionItem):
         if ev.isExit():
             self._apply_cursor(None)
             return
-        vb = self.getViewBox()
-        if getattr(vb, "zoom_mode", False):
-            self._apply_cursor(None)  # the zoom tool cursor stays
+        if self._tool_active():
+            self._apply_cursor(None)  # the active tool keeps its own cursor
             return
         edge = self.edge_at(ev.pos().x())
         self._apply_cursor(Qt.CursorShape.SizeHorCursor if edge is not None else None)
@@ -207,12 +219,13 @@ class WindowOverlay(QObject):
             for region in copies:
                 region.set_selected(wid == selected_id)
 
-    # --------------------------------------------------------------- draw mode
+    # --------------------------------------------------------------- draw tool
     def _draw_started(self, x0: float) -> None:
         for panel in self._stack.panels:
             item = pg.LinearRegionItem(values=(x0, x0), orientation="vertical", movable=False)
             item.setBrush(pg.mkBrush(*BRUSH))
-            item.setPen(pg.mkPen(HOVER, width=1))
+            for line in item.lines:  # LinearRegionItem has no setPen: style the lines
+                line.setPen(pg.mkPen(HOVER, width=1))
             item.setZValue(-5)
             panel.item.addItem(item)
             self._temp.append(item)

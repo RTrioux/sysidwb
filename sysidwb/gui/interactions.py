@@ -3,9 +3,10 @@
 These are the low-level pieces used by :mod:`sysidwb.gui.plot_stack`:
 
 - :class:`TimeAxisItem` — timezone-aware tick labels;
-- :class:`DrawViewBox` — default left-drag drags new time windows,
-  middle-drag pans; when ``zoom_mode`` is on, left-drag rubber-bands a
-  zoom-in range (MATLAB-style; a click zooms 2x around the click);
+- :class:`DrawViewBox` — pan is the default (left/middle drag); the
+  ``select_mode`` tool drags new time windows and the ``zoom_mode`` tool
+  rubber-bands a zoom-in range (MATLAB-style; a click zooms 2x around the
+  click);
 - :class:`WheelToScrollFilter` — the mouse wheel scrolls the plot stack
   vertically instead of zooming.
 """
@@ -48,18 +49,22 @@ class TimeAxisItem(pg.AxisItem):
 
 
 class DrawViewBox(pg.ViewBox):
-    """ViewBox with the app's default/zoom drag semantics.
+    """ViewBox with explicit tools on top of the default pan behavior.
 
-    Default mode (nothing toggled):
-    - left-drag draws a new time window (the core interaction of the app),
-    - middle-drag pans (pyqtgraph native),
-    - the wheel scrolls the stack (see :class:`WheelToScrollFilter`).
+    Default (nothing toggled) — **pan mode**:
+    - left-drag pans (pyqtgraph native), middle-drag pans too,
+    - the wheel scrolls the stack (see :class:`WheelToScrollFilter`),
+    - window regions stay interactive (edge resize / interior pan).
 
-    Zoom mode (toolbar "Zoom in X" checked):
-    - left-drag rubber-bands a zoom-in range (MATLAB-style),
-    - a single left click zooms 2x around the click.
+    Tools (toggled from the toolbar, Esc always returns to pan):
+    - ``select_mode``: left-drag draws a new time window (rubber band);
+    - ``zoom_mode``: left-drag rubber-bands a zoom-in range (MATLAB-style),
+      a single left click zooms 2x around the click.
+
+    Signals are emitted in *view* (data) coordinates.
     """
 
+    select_mode = False
     zoom_mode = False
     sig_draw_started = pyqtSignal(float)
     sig_draw_moved = pyqtSignal(float)
@@ -99,12 +104,14 @@ class DrawViewBox(pg.ViewBox):
         if axis is not None:
             return super().mouseDragEvent(ev, axis)
         if ev.button() == Qt.MouseButton.MiddleButton:
-            return super().mouseDragEvent(ev, axis)  # pan anywhere
+            return super().mouseDragEvent(ev, axis)  # pan anywhere, always
         if ev.button() != Qt.MouseButton.LeftButton:
             return super().mouseDragEvent(ev, axis)
         if self.zoom_mode:
             return self._handle_zoom(ev)
-        return self._handle_draw(ev)  # default: drawing time windows
+        if self.select_mode:
+            return self._handle_draw(ev)
+        return super().mouseDragEvent(ev, axis)  # default: pan
 
     def _handle_draw(self, ev) -> None:
         ev.accept()

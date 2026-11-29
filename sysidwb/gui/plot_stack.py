@@ -16,59 +16,11 @@ from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import QScrollArea, QVBoxLayout, QWidget
 
 from sysidwb.core.series import TimeSeries
-from sysidwb.gui.interactions import DrawViewBox, TimeAxisItem, WheelToScrollFilter
-from sysidwb.gui.theme import MODEL_COLOR, badge_html
+from sysidwb.gui.interactions import TimeAxisItem, WheelToScrollFilter
+from sysidwb.gui.panel import Panel
+from sysidwb.gui.theme import MODEL_COLOR
 
-PANEL_MIN_HEIGHT = 150
-
-class Panel:
-    """One pyqtgraph plot hosting one or more series."""
-
-    def __init__(self, tz: str, wheel_filter: WheelToScrollFilter) -> None:
-        self.viewbox = DrawViewBox()
-        self.widget = pg.PlotWidget(
-            viewBox=self.viewbox, axisItems={"bottom": TimeAxisItem(tz, orientation="bottom")}
-        )
-        self.widget.setMinimumHeight(PANEL_MIN_HEIGHT)
-        # wheel events reach the viewport child first: intercept there
-        self.widget.viewport().installEventFilter(wheel_filter)  # wheel = scroll the stack
-        self.item = self.widget.getPlotItem()
-        self.item.showGrid(x=True, y=True, alpha=0.2)
-        self.item.addLegend(offset=(4, 4))
-        self.curves: dict[str, pg.PlotDataItem] = {}
-        self._colors: dict[str, str] = {}
-
-    def add_series(self, series: TimeSeries) -> None:
-        """Draw the series as ZOH stairs with downsampling for fluid zoom."""
-        if series.name in self.curves:
-            self.remove_series(series.name)
-        hexcolor = pg.intColor(len(self.curves), hues=9, values=6).name()
-        x, y = series.stairs()
-        curve = self.item.plot(
-            x, y, pen=pg.mkPen(hexcolor, width=1),
-            name=badge_html(series.name, series.role), connect="finite",
-        )
-        curve.setDownsampling(auto=True, method="peak")
-        curve.setClipToView(True)
-        self.curves[series.name] = curve
-        self._colors[series.name] = hexcolor
-
-    def remove_series(self, name: str) -> None:
-        if name in self.curves:
-            self.item.removeItem(self.curves.pop(name))
-            self._colors.pop(name, None)
-
-    def color_of(self, name: str) -> str | None:
-        """Pen color of the curve for ``name`` (None if not plotted here)."""
-        return self._colors.get(name)
-
-    def set_cursor(self, cursor: Qt.CursorShape | None) -> None:
-        """Set the panel cursor (zoom/draw mode feedback) or restore default."""
-        self.viewbox.cursor_mode = cursor
-        view = self.widget.viewport()
-        view.unsetCursor()
-        if cursor is not None:
-            view.setCursor(cursor)
+__all__ = ["Panel", "PlotStack"]
 
 class PlotStack(QWidget):
     """Scrollable vertical stack of panels sharing the X (time) axis."""
@@ -83,6 +35,7 @@ class PlotStack(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.panels: list[Panel] = []
+        self._select_mode = False
         self._zoom_mode = False
         self._overlays: dict[str, list[tuple[np.ndarray, np.ndarray]]] = {}
         self._container = QWidget()
@@ -119,9 +72,15 @@ class PlotStack(QWidget):
         return panel
 
     def _apply_modes(self, panel: Panel) -> None:
-        """Propagate the active zoom mode to one panel."""
+        """Propagate the active tools to one panel (new panels inherit)."""
+        panel.viewbox.select_mode = self._select_mode
         panel.viewbox.zoom_mode = self._zoom_mode
-        panel.set_cursor(Qt.CursorShape.SizeHorCursor if self._zoom_mode else None)
+        if self._select_mode:
+            panel.set_cursor(Qt.CursorShape.CrossCursor)
+        elif self._zoom_mode:
+            panel.set_cursor(Qt.CursorShape.SizeHorCursor)
+        else:
+            panel.set_cursor(None)
 
     def remove_all_panels(self) -> None:
         for panel in self.panels:
@@ -202,8 +161,15 @@ class PlotStack(QWidget):
                 axis.tz = tz
 
     # ------------------------------------------------------------------- modes
+    def set_select_mode(self, active: bool) -> None:
+        """Select-window tool: left-drag draws a time window. Off = pan."""
+        self._select_mode = active
+        for panel in self.panels:
+            panel.viewbox.select_mode = active
+            panel.set_cursor(Qt.CursorShape.CrossCursor if active else None)
+
     def set_zoom_mode(self, active: bool) -> None:
-        """Zoom-in tool: drag = rubber band, click = 2x in.  Off = draw windows."""
+        """Zoom-in tool: drag = rubber band, click = 2x in.  Off = pan."""
         self._zoom_mode = active
         for panel in self.panels:
             panel.viewbox.zoom_mode = active

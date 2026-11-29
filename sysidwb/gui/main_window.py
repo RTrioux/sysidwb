@@ -65,6 +65,7 @@ class MainWindow(QMainWindow):
             self.docks[dock.__class__.__name__] = qdock
 
         self._build_actions()
+        self.window_dock.attach_tool_action(self.act["select_window"])
         self._connect()
         self.status("Import data (Ctrl+I) to get started.")
 

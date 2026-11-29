@@ -32,10 +32,12 @@ class SeriesDock(QWidget):
     sig_role_changed = pyqtSignal(str, object)      # name, Role
     sig_panel_changed = pyqtSignal(str, object)     # name, int | None | NEW_PANEL
     sig_selection_changed = pyqtSignal(str)         # name (row clicked)
+    sig_unit_changed = pyqtSignal(str, str)         # name, unit
 
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self._series: list[TimeSeries] = []
+        self._populating = False
         self._table = QTableWidget(0, 4)
         self._table.setHorizontalHeaderLabels(["Series", "Role", "Panel", "Unit"])
         self._table.verticalHeader().setVisible(False)
@@ -43,7 +45,9 @@ class SeriesDock(QWidget):
         self._table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         self._table.horizontalHeader().setStretchLastSection(False)
         self._table.setColumnWidth(0, 220)
+        self._table.setColumnWidth(3, 70)
         self._table.itemClicked.connect(self._on_item_clicked)
+        self._table.itemChanged.connect(self._on_unit_edited)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
         layout.addWidget(self._table)
@@ -51,10 +55,14 @@ class SeriesDock(QWidget):
     # ---------------------------------------------------------------- populate
     def set_series(self, series: list[TimeSeries]) -> None:
         """Rebuild the whole table (after import or session load)."""
-        self._series = list(series)
-        self._table.setRowCount(0)
-        for s in series:
-            self._append_row(s)
+        self._populating = True
+        try:
+            self._series = list(series)
+            self._table.setRowCount(0)
+            for s in series:
+                self._append_row(s)
+        finally:
+            self._populating = False
 
     def _append_row(self, s: TimeSeries) -> None:
         row = self._table.rowCount()
@@ -82,8 +90,19 @@ class SeriesDock(QWidget):
         self._table.setCellWidget(row, 2, panel_combo)
 
         unit = QTableWidgetItem(s.unit or "")
-        unit.setFlags(unit.flags() & ~Qt.ItemFlag.ItemIsEditable)
-        self._table.setItem(row, 3, unit)
+        unit.setToolTip("Editable unit label (display/export metadata)")
+        unit.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._table.setItem(row, 3, unit)  # editable by default
+
+    def _on_unit_edited(self, item) -> None:
+        """User typed a new unit in the Unit column."""
+        if self._populating or item.column() != 3 or not self._series:
+            return
+        row = item.row()
+        if 0 <= row < len(self._series):
+            unit = item.text().strip()
+            self._series[row].unit = unit or None
+            self.sig_unit_changed.emit(self._series[row].name, unit)
 
     # ------------------------------------------------------------- panel combos
     def set_panel_options(self, panel_count: int, assignment: dict[str, int | None]) -> None:

@@ -25,6 +25,30 @@ class Cancelled(Exception):
     """Raised inside fitting when the user cancels the run."""
 
 
+class _ProgressCount:
+    """Wraps the residual function with per-evaluation progress reporting.
+
+    Gives the UI live feedback during a fit (least_squares has no callback),
+    estimating the fraction from the evaluation count vs ``max_nfev``.
+    """
+
+    def __init__(self, residuals, progress, start_index, n_starts, max_nfev):
+        self._residuals = residuals
+        self._progress = progress
+        self._start = start_index
+        self._n_starts = n_starts
+        self._max_nfev = max(1, max_nfev)
+        self.n = 0
+
+    def __call__(self, theta: np.ndarray) -> np.ndarray:
+        self.n += 1
+        if self._progress:
+            frac = (self._start + min(self.n, self._max_nfev) / self._max_nfev) / self._n_starts
+            self._progress(frac, f"start {self._start + 1}/{self._n_starts} — "
+                                  f"evaluation {self.n}")
+        return self._residuals(theta)
+
+
 def _initial_guesses(specs: list[ParamSpec], n: int, seed: int) -> np.ndarray:
     """Seeded multi-start guesses: log-uniform for physical magnitudes."""
     rng = np.random.default_rng(seed)
@@ -74,13 +98,16 @@ def fit_output_error(
         return np.concatenate(parts)
 
     best: tuple[float, np.ndarray, dict] | None = None
-    for start, guess in enumerate(guesses):
+    max_nfev = max(1, int(opts.max_nfev))
+    for start_index, guess in enumerate(guesses):
         if cancel and cancel():
             raise Cancelled()
         if progress:
-            progress(start / n_starts, f"multi-start {start + 1}/{n_starts}")
+            progress(start_index / n_starts, f"multi-start {start_index + 1}/{n_starts}")
+        counted = _ProgressCount(residuals, progress, start_index, n_starts, max_nfev)
+
         res = least_squares(
-            residuals,
+            counted,
             np.clip(guess, lo, hi),
             bounds=(lo, hi),
             method=opts.solver if opts.solver in ("trf", "dogbox") else "trf",
