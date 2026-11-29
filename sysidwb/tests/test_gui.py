@@ -790,3 +790,88 @@ def test_app_icon_loads(qt_app):
     assert isinstance(icon, QIcon)
     assert not icon.isNull(), "logo.svg must render (QtSvg)"
     assert icon.pixmap(64, 64).width() == 64
+
+
+def test_window_kinds_flow(qt_app):
+    """Kind column, red cue, region styling, toggle and undo."""
+    from PyQt6.QtGui import QColor
+
+    from sysidwb.gui.window_dock import TESTING_COLOR
+
+    win = _make_window(qt_app)
+    win.apply_import(_mini_import())
+    t0 = win.series[0].t_start
+    win.model.add(t0, t0 + 3000, "identification")
+    wid = win.model.windows()[0].id
+    assert win.model.windows()[0].kind == "identification"
+    # mark as testing: dock shows it in red, region restyles
+    win.model.set_kind(wid, "testing")
+    QApplication.processEvents()
+    kinds_col = 4
+    assert win.window_dock._table.item(0, kinds_col).text() == "testing"
+    assert win.window_dock._table.item(0, kinds_col).foreground().color() == QColor(
+        TESTING_COLOR
+    )
+    assert all(r.kind == "testing" for r in win.overlay._regions[wid])
+    # context-menu action flips the selected window back
+    win.model.select(wid)
+    win.act["toggle_kind"].setText("Mark as identification")  # as aboutToShow would
+    win._toggle_selected_kind()
+    assert win.model.windows()[0].kind == "identification"
+    # undo restores the testing kind
+    win.model.undo_stack.undo()
+    assert win.model.windows()[0].kind == "testing"
+
+
+def test_add_testing_window_button(qt_app):
+    """The '＋ testing' dock button creates a testing window at the view."""
+    from PyQt6.QtWidgets import QPushButton
+
+    win = _make_window(qt_app)
+    win.apply_import(_mini_import())
+    buttons = {
+        b.text(): b for b in win.window_dock.findChildren(QPushButton)
+    }
+    buttons["＋ testing"].click()
+    QApplication.processEvents()
+    windows = win.model.windows()
+    assert len(windows) == 1
+    assert windows[0].kind == "testing"
+    buttons["＋ identification"].click()
+    QApplication.processEvents()
+    assert all(w.kind == "identification" for w in win.model.windows())
+
+
+def test_report_validation_tab(qt_app):
+    """The Validation tab shows testing-window metrics, hidden otherwise."""
+    from sysidwb.identify.metrics import WindowMetric
+
+    win = _make_window(qt_app)
+    dock = win.report_dock
+    tabs = dock._tabs
+    val_index = tabs.indexOf(dock._validation)
+    assert not tabs.isTabVisible(val_index)  # hidden before any run
+    dock.show_result(None)
+    assert not tabs.isTabVisible(val_index)
+
+    from sysidwb.core.windows import TimeWindow
+    from sysidwb.identify.base import IdentificationResult
+    from sysidwb.identify.metrics import Metrics, OutputMetric
+    from sysidwb.identify.metrics import Metrics as EmptyMetrics
+
+    result = IdentificationResult(
+        method="greybox-rc-output-error", model=None, metrics=EmptyMetrics()
+    )
+    metrics = Metrics(
+        per_window=[WindowMetric(1, TimeWindow(0.0, 3600.0), "temp", 0.42, 0.1, 120)],
+        per_output=[OutputMetric("temp", 0.42, 0.1, 120)],
+    )
+    dock.show_result(result, chunks=None, validation=metrics)
+    assert tabs.isTabVisible(val_index)
+    assert dock._validation.rowCount() == 1
+    assert dock._validation.item(0, 1).text() == "temp"
+    assert "testing RMSE" in dock._summary.text()
+    # clearing hides the tab again
+    dock.show_result(None)
+    assert not tabs.isTabVisible(val_index)
+    assert dock._validation.rowCount() == 0

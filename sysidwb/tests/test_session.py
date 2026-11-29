@@ -114,3 +114,17 @@ def test_session_wiring_roundtrip(tmp_path, rc_data):
     assert zones["power_salon"] == ["temp_chambre"]
     assert zones["power_chambre"] == ["temp_salon", "temp_chambre"]
     assert zones["temp_salon"] is None  # outputs carry no wiring
+
+
+def test_session_window_kind_roundtrip(tmp_path, rc_data):
+    """Window kinds (identification/testing) survive save/load."""
+    t0 = rc_data[0].t_start
+    session = session_from_series(rc_data, {})
+    session.windows = [
+        TimeWindow(t0, t0 + 3600, "identification"),
+        TimeWindow(t0 + 7200, t0 + 10800, "testing"),
+    ]
+    path = save_session(tmp_path / "kinds.json", session, rc_data, embed=True)
+    loaded, _series, _warn = load_session(path)
+    kinds = [w.kind for w in loaded.windows]
+    assert kinds == ["identification", "testing"]

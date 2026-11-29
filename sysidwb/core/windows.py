@@ -9,7 +9,16 @@ from __future__ import annotations
 from collections.abc import Iterable
 from dataclasses import dataclass
 
-__all__ = ["TimeWindow", "normalize_windows", "clip_windows"]
+__all__ = [
+    "KIND_IDENTIFICATION",
+    "KIND_TESTING",
+    "TimeWindow",
+    "normalize_windows",
+    "clip_windows",
+]
+
+KIND_IDENTIFICATION = "identification"
+KIND_TESTING = "testing"
 
 
 @dataclass(frozen=True, order=True)
@@ -22,6 +31,7 @@ class TimeWindow:
 
     start: float
     end: float
+    kind: str = KIND_IDENTIFICATION  # "identification" | "testing"
 
     @property
     def duration(self) -> float:
@@ -49,15 +59,26 @@ def normalize_windows(
     """
     items = []
     for w in windows:
-        s, e = (w.start, w.end) if isinstance(w, TimeWindow) else (float(w[0]), float(w[1]))
+        if isinstance(w, TimeWindow):
+            s, e, kind = w.start, w.end, w.kind
+        else:
+            s, e = float(w[0]), float(w[1])
+            kind = w[2] if len(w) > 2 else KIND_IDENTIFICATION
         if e > s:
-            items.append(TimeWindow(s, e))
+            items.append(TimeWindow(s, e, kind))
     items.sort()
     out: list[TimeWindow] = []
     for w in items:
         if out and w.start <= out[-1].end + merge_gap:
             prev = out[-1]
-            out[-1] = TimeWindow(prev.start, max(prev.end, w.end))
+            # a merged group is "identification" as soon as any member was:
+            # never silently turn an identification window into a testing one
+            kind = (
+                KIND_TESTING
+                if prev.kind == KIND_TESTING and w.kind == KIND_TESTING
+                else KIND_IDENTIFICATION
+            )
+            out[-1] = TimeWindow(prev.start, max(prev.end, w.end), kind)
         else:
             out.append(w)
     return out
@@ -69,7 +90,7 @@ def clip_windows(windows: list[TimeWindow], start: float, end: float) -> list[Ti
     for w in windows:
         s, e = max(w.start, start), min(w.end, end)
         if e > s:
-            out.append(TimeWindow(s, e))
+            out.append(TimeWindow(s, e, w.kind))
     return normalize_windows(out)
 
 

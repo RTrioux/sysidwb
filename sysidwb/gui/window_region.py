@@ -22,6 +22,8 @@ from sysidwb.gui.theme import highlight_pen_color
 HOVER = "#91a7ff"
 BRUSH = (76, 114, 176, 60)
 BRUSH_SEL = (255, 212, 59, 45)
+BRUSH_TEST = (224, 49, 49, 45)  # red fill for *testing* windows
+TESTING_PEN = "#e03131"
 
 
 class WindowRegion(pg.LinearRegionItem):
@@ -36,11 +38,12 @@ class WindowRegion(pg.LinearRegionItem):
     sig_edge_changed = pyqtSignal(int, float, float)  # wid, start, end (on release)
     sig_edge_live = pyqtSignal(int, float, float)  # wid, start, end (while dragging)
 
-    def __init__(self, wid: int, start: float, end: float) -> None:
+    def __init__(self, wid: int, start: float, end: float, kind: str = "identification") -> None:
         super().__init__(
             values=(start, end), orientation="vertical", movable=False, brush=pg.mkBrush(*BRUSH)
         )
         self.wid = wid
+        self.kind = kind
         # NOTE: do NOT use a negative z here. pyqtgraph dispatches drag events
         # by absolute z-value; a region below the ViewBox's z would never
         # receive them (the ViewBox accepts all buttons and would grab first).
@@ -50,15 +53,29 @@ class WindowRegion(pg.LinearRegionItem):
         self.set_selected(False)
 
     # ------------------------------------------------------------- styling
+    def set_kind(self, kind: str) -> None:
+        """'identification' (default blue) or 'testing' (red + dashed edges)."""
+        self.kind = kind
+        self.set_selected(self._selected)
+
     def set_selected(self, selected: bool) -> None:
         """Highlight styling for selection (edge lines + fill)."""
+        self._selected = selected
         prefs = current()
-        color = highlight_pen_color() if selected else prefs.region_color
-        self.setBrush(pg.mkBrush(*BRUSH_SEL) if selected else pg.mkBrush(*BRUSH))
+        testing = self.kind == "testing"
+        color = highlight_pen_color() if selected else (
+            TESTING_PEN if testing else prefs.region_color
+        )
+        fill = BRUSH_SEL if selected else (BRUSH_TEST if testing else BRUSH)
+        self.setBrush(pg.mkBrush(*fill))
         self.setHoverBrush(pg.mkBrush(*BRUSH))
+        style = Qt.PenStyle.DashLine if testing and not selected else Qt.PenStyle.SolidLine
         for line in self.lines:
             line.setPen(
-                pg.mkPen(color, width=prefs.region_edge_width + (1.0 if selected else 0.0))
+                pg.mkPen(
+                    color, width=prefs.region_edge_width + (1.0 if selected else 0.0),
+                    style=style,
+                )
             )
             line.setHoverPen(pg.mkPen(HOVER, width=prefs.region_edge_width + 1.0))
 

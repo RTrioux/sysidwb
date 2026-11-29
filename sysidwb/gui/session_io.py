@@ -99,7 +99,7 @@ class SessionIO:
                 {m.name: (m.zones or []) for m in session.series}
             )
             for w in session.windows:
-                self.win.model.add(w.start, w.end)
+                self.win.model.add(w.start, w.end, w.kind)
             if session.model is not None:
                 self.replay_model(session.model)
         self.win.status("session loaded" + (" | " + "; ".join(warnings) if warnings else ""))

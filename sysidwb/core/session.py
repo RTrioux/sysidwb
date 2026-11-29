@@ -93,7 +93,7 @@ def _meta(s: TimeSeries, panel: int | None, zones: list[str] | None) -> SeriesMe
 def _session_to_dict(session: SessionData) -> dict:
     data = asdict(session)
     data["version"] = SESSION_VERSION
-    data["windows"] = [[w.start, w.end] for w in session.windows]
+    data["windows"] = [[w.start, w.end, w.kind] for w in session.windows]
     data["series"] = [
         {**asdict(m), "role": m.role.value, "panel": m.panel} for m in session.series
     ]
@@ -123,7 +123,11 @@ def _session_from_dict(data: dict) -> SessionData:
         source_format=data.get("source_format"),
         series=series,
         windows=normalize_windows(
-            [TimeWindow(float(s), float(e)) for s, e in data.get("windows", [])]
+            [
+                TimeWindow(float(entry[0]), float(entry[1]),
+                           entry[2] if len(entry) > 2 else "identification")
+                for entry in data.get("windows", [])
+            ]
         ),
         preprocess=data.get("preprocess", {}),
         identify=data.get("identify", {}),

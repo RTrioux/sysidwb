@@ -33,6 +33,7 @@ class ReportDock(QWidget):
         self._params = make_table(["Parameter", "Value", "Unit", "Description"], stretch=3)
         self._metrics = make_table(["Window", "Output", "n", "RMSE", "Bias"])
         self._global = make_table(["Output", "n", "RMSE", "Bias"])
+        self._validation = make_table(["Testing window", "Output", "n", "RMSE", "Bias"])
         self._notes = QPlainTextEdit()
         self._notes.setReadOnly(True)
         self._notes.setMaximumHeight(110)
@@ -48,6 +49,9 @@ class ReportDock(QWidget):
         tabs.addTab(self._params, "Parameters")
         tabs.addTab(self._metrics, "Per window")
         tabs.addTab(self._global, "Global")
+        tabs.addTab(self._validation, "Validation")
+        tabs.setTabVisible(tabs.indexOf(self._validation), False)
+        self._tabs = tabs
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
         layout.addWidget(self._summary)
@@ -65,22 +69,37 @@ class ReportDock(QWidget):
 
     # ---------------------------------------------------------------- display
     def show_result(
-        self, result: IdentificationResult | None, chunks: list | None = None
+        self,
+        result: IdentificationResult | None,
+        chunks: list | None = None,
+        validation=None,
     ) -> None:
-        """Display an identification result (None clears the report)."""
+        """Display an identification result (None clears the report).
+
+        ``validation``: metrics of the fitted model on *testing* windows
+        (None = no testing window / clear the tab).
+        """
         self._result = result
         self._params.setRowCount(0)
         self._metrics.setRowCount(0)
         self._global.setRowCount(0)
+        self.show_validation(validation)
         if result is None:
             self._summary.setText("No identification yet.")
             self._notes.clear()
             return
+        summary_tail = (
+            f" | testing RMSE {validation.global_rmse:.3g} "
+            f"({sum(m.n for m in validation.per_output)} samples)"
+            if validation is not None and validation.per_output
+            else ""
+        )
         fit = result.fit_info
         self._summary.setText(
             f"<b>{result.method}</b> — {result.elapsed_s:.1f} s, "
             f"{fit.get('n_starts', 1)} start(s), cost {fit.get('cost', float('nan')):.3g}"
             + self._wiring_html(result, chunks)
+            + summary_tail
         )
         for name, p in result.params.items():
             fill_table_row(
@@ -106,6 +125,20 @@ class ReportDock(QWidget):
     def window_label(self, start: float, end: float) -> str:
         """Human label for a window, used in summary rows."""
         return f"{fmt_time(start, self._tz)} → {fmt_time(end, self._tz)}"
+
+    def show_validation(self, metrics) -> None:
+        """Fill (or hide/clear) the Validation tab: testing windows only."""
+        self._validation.setRowCount(0)
+        visible = metrics is not None and bool(metrics.per_window)
+        self._tabs.setTabVisible(self._tabs.indexOf(self._validation), visible)
+        if not visible:
+            return
+        for m in metrics.per_window:
+            fill_table_row(
+                self._validation,
+                self._validation.rowCount(),
+                [f"#{m.chunk_index}", m.output, m.n, f"{m.rmse:.4f}", f"{m.bias:+.4f}"],
+            )
 
     @staticmethod
     def _wiring_html(result: IdentificationResult, chunks: list | None) -> str:

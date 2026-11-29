@@ -45,6 +45,7 @@ class WindowOverlay(QObject):
                 for region in self._regions[wid]:
                     region.blockSignals(True)
                     region.setRegion((w.start, w.end))
+                    region.set_kind(w.kind)
                     region.blockSignals(False)
             selected = self._model.selected()
             self._on_selection(selected)
@@ -66,7 +67,7 @@ class WindowOverlay(QObject):
         copies = self._regions.setdefault(wid, [])
         while len(copies) < len(self._stack.panels):
             panel = self._stack.panels[len(copies)]
-            region = WindowRegion(wid, w.start, w.end)
+            region = WindowRegion(wid, w.start, w.end, w.kind)
             region.sig_edge_changed.connect(self._on_region_moved)
             region.sig_edge_live.connect(self._on_region_live)
             region.sig_clicked.connect(self._model.select)

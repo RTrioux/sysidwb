@@ -92,6 +92,7 @@ class MainWindow(QMainWindow):
         self.series_dock.sig_role_changed.connect(self._on_role_changed)
         self.series_dock.sig_panel_changed.connect(self._on_panel_changed)
         self.window_dock.sig_add_from_view.connect(self._add_window_from_view)
+        self.window_dock.sig_toggle_kind.connect(self.model.toggle_kind)
         self.window_dock.sig_remove_selected.connect(self._remove_selected)
         self.window_dock.sig_clear_all.connect(self.model.clear)
         self.window_dock.sig_zoom_to.connect(self.stack.set_x_range)
@@ -196,15 +197,27 @@ class MainWindow(QMainWindow):
         self.wiring.restore(mapping)
 
     # ------------------------------------------------------------------ windows
-    def _add_window_from_view(self) -> None:
+    def _add_window_from_view(self, kind: str = "identification") -> None:
+        """Window-dock buttons: add an identification or testing window."""
         if self.stack.panels and self.series:
             start, end = self.stack.panels[0].item.getViewBox().viewRange()[0]
-            self.model.add(min(start, end), max(start, end))
+            self.model.add(min(start, end), max(start, end), kind)
+            if kind == "testing":
+                self.status("testing window added — the model will be evaluated "
+                            "there, never trained on it")
 
     def _remove_selected(self) -> None:
         sel = self.model.selected()
         if sel is not None:
             self.model.remove(sel.id)
+        else:
+            self.status("Select a window first (click a region or a table row).")
+
+    def _toggle_selected_kind(self) -> None:
+        """Context menu (plot/table): flip the selected window's kind."""
+        sel = self.model.selected()
+        if sel is not None:
+            self.model.toggle_kind(sel.id)
         else:
             self.status("Select a window first (click a region or a table row).")
 

@@ -44,7 +44,15 @@ pandas-HDF5 import).
      to resize it instead of drawing a new window;
    - `Del` removes the selected window; overlapping/touching windows merge
      automatically; edits are undoable (`Ctrl+Z`/`Ctrl+Y`);
-   - with no window, the whole loaded range is used.
+   - with no window, the whole loaded range is used;
+   - **every window is *identification* or *testing*** (default:
+     identification). Testing windows render in **red with dashed edges**
+     and show in the window dock's *Kind* column: the fitted model is
+     *evaluated* there, never trained on them. Add them with the dock's
+     "＋ testing" button, drag them with the select tool like any window,
+     and flip a window's kind anytime via right-click (plot region or dock
+     row). Merging keeps "identification" as soon as any merged window was
+     one.
 4. **Zoom tools** live in the narrow vertical strip docked at the left of
    the plots (also in the View menu and the right-click context menu):
    - *X+* (toggle, `Ctrl++`): drag a rubber band, or single-click to zoom
@@ -64,7 +72,12 @@ pandas-HDF5 import).
    solver evaluation ("start 2/3 — evaluation 87"), cancel anytime — then the
    simulated output is overlaid **for every window** (dashed amber segments) each
    initialized at its window's start. The report dock shows parameters with
-   physical units and per-window/global RMSE and bias.
+   physical units and per-window/global RMSE and bias. **Testing windows are
+   evaluated automatically**: the model (fitted only on identification
+   windows) is simulated on each testing window, the overlay covers them too,
+   and the report gains a **Validation** tab plus a status-line comparison
+   ("identification RMSE X | testing RMSE Y"). All-testing is refused — mark
+   at least one identification window.
    **File → Export identified model** (`Ctrl+E`) writes the fitted model as a
    self-describing JSON (structure, parameters with units, settings, windows)
    or as a **standalone Python script** that needs **only numpy**: the
@@ -180,7 +193,7 @@ the session file.
 ## Tests
 
 ```bash
-pytest   # 92 tests, headless
+pytest   # 99 tests, headless
 ```
 
 Synthetic RC systems with known `C/U/H/η` are recovered within tolerance

@@ -7,11 +7,12 @@ tests.  No Qt imports here.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from sysidwb.core.series import TimeSeries
-from sysidwb.core.windows import TimeWindow, effective_windows
+from sysidwb.core.windows import KIND_TESTING, TimeWindow, effective_windows
 from sysidwb.identify.base import IdentificationResult
+from sysidwb.identify.metrics import Metrics, compute_metrics
 from sysidwb.identify.output_error import Cancelled
 from sysidwb.identify.registry import run_identification
 from sysidwb.identify.settings import IdentifySettings
@@ -41,6 +42,10 @@ class RunOutcome:
     skipped: dict[int, str] = field(default_factory=dict)
     exported: list[str] = field(default_factory=list)
     cancelled: bool = False
+    # evaluation on *testing* windows (the model is never fitted there)
+    test_indices: set[int] = field(default_factory=set)
+    validation: Metrics | None = None
+    validation_sims: dict[int, object] = field(default_factory=dict)
 
 
 def run_pipeline(
@@ -75,6 +80,22 @@ def run_pipeline(
             + ("; ".join(build.warnings) or "check signal roles and window bounds")
         )
 
+    # testing windows are evaluated, never fitted; the manual window
+    # selection (settings.windows) still narrows the *identification* set
+    outcome.test_indices = {
+        i for i, w in enumerate(eff) if w.kind == KIND_TESTING
+    }
+    ident_idx = {i for i, w in enumerate(eff) if i not in outcome.test_indices}
+    if outcome.test_indices:
+        if ident.windows is not None:
+            ident_idx &= set(ident.windows)
+        if not ident_idx:
+            raise ValueError(
+                "every window is marked 'testing' — mark at least one "
+                "'identification' window for the fit"
+            )
+        ident = replace(ident, windows=sorted(ident_idx))
+
     if export is not None:
         if progress:
             progress(0.1, "exporting chunks…")
@@ -92,4 +113,27 @@ def run_pipeline(
         outcome.result = run_identification(build.chunks, ident, fit_progress, cancel)
     except Cancelled:
         outcome.cancelled = True
+        return outcome
+
+    # evaluate the fitted model on the testing windows (if any)
+    test_chunks = [c for c in build.chunks if c.index in outcome.test_indices]
+    if test_chunks and outcome.result is not None and outcome.result.model is not None:
+        model = outcome.result.model
+        try:
+            outcome.validation_sims = {
+                c.index: model.simulate(
+                    c.y_matrix()[0], c.u_matrix(), c.d_matrix(), c.t
+                )
+                for c in test_chunks
+            }
+            outcome.validation = compute_metrics(test_chunks, outcome.validation_sims)
+        except Exception as exc:  # noqa: BLE001 - evaluation is best-effort
+            outcome.warnings.append(f"testing-window evaluation failed: {exc}")
+    missing = outcome.test_indices - set(outcome.validation_sims)
+    if missing:
+        outcome.warnings.append(
+            "testing window(s) "
+            + ", ".join(f"#{i}" for i in sorted(missing))
+            + " could not be evaluated (check roles / data coverage)"
+        )
     return outcome

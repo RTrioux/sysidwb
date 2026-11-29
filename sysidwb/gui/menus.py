@@ -204,7 +204,12 @@ def build_context_menu(win) -> QMenu:
     menu = QMenu("Plot menu", win)
 
     def refresh_enabled() -> None:
-        win.act["remove_window"].setEnabled(win.model.selected() is not None)
+        selected = win.model.selected() is not None
+        win.act["remove_window"].setEnabled(selected)
+        win.act["toggle_kind"].setEnabled(selected)
+        window = win.model.selected()
+        other = "testing" if (window and not window.is_testing) else "identification"
+        win.act["toggle_kind"].setText(f"Mark as {other}")
 
     win.act["add_window"] = make_action(
         win, "&Add window (current view)", win._add_window_from_view,
@@ -214,11 +219,16 @@ def build_context_menu(win) -> QMenu:
         win, "&Remove selected window", win._remove_selected,
         tooltip="Remove the selected window (or Del)",
     )
+    win.act["toggle_kind"] = make_action(
+        win, "Toggle identification / &testing", win._toggle_selected_kind,
+        tooltip="Flip the selected window between identification and testing",
+    )
     menu.aboutToShow.connect(refresh_enabled)
     menu.addAction(win.act["run"])
     menu.addSeparator()
     menu.addAction(win.act["add_window"])
     menu.addAction(win.act["remove_window"])
+    menu.addAction(win.act["toggle_kind"])
     menu.addSeparator()
     menu.addAction(win.act["select_window"])
     menu.addAction(win.act["zoom_in"])

@@ -30,8 +30,11 @@ class RunController:
         used = [s.role for s in self.win.series if s.role is not Role.UNUSED]
         if not any(r in (Role.INPUT, Role.DISTURBANCE) for r in used):
             return "Assign at least one input (u) or disturbance (d) series."
-        if not self.win.model.effective():
+        effective = self.win.model.effective()
+        if not effective:
             return "No usable time window."
+        if all(getattr(w, "kind", "identification") == "testing" for w in effective):
+            return "All windows are marked 'testing' — mark at least one 'identification'."
         return None
 
     def _confirm_wiring(self) -> bool:
@@ -133,9 +136,21 @@ class RunController:
         )
         self.win.record = record
         self.win.last_chunks = outcome.chunks
-        self.win.report_dock.show_result(result, outcome.chunks)
+        # overlay the testing-window simulations too (the model is only
+        # evaluated there, never fitted)
+        for idx, sim in outcome.validation_sims.items():
+            result.sims.setdefault(idx, sim)
+        self.win.report_dock.show_result(result, outcome.chunks, outcome.validation)
         self.overlay(result, outcome.chunks)
-        if outcome.warnings:
+        if outcome.validation is not None and outcome.validation.per_output:
+            tested = len({m.chunk_index for m in outcome.validation.per_window})
+            message = (
+                f"identification RMSE {result.metrics.global_rmse:.3g} | "
+                f"testing RMSE {outcome.validation.global_rmse:.3g} "
+                f"({tested} window(s) never trained on)"
+            )
+            self.win.status(message)
+        elif outcome.warnings:
             self.win.status(" | ".join(outcome.warnings))
         else:
             self.win.status(

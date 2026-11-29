@@ -13,18 +13,19 @@ from dataclasses import dataclass, replace
 from PyQt6.QtCore import QObject, pyqtSignal
 from PyQt6.QtGui import QUndoCommand, QUndoStack
 
-from sysidwb.core.windows import TimeWindow
+from sysidwb.core.windows import KIND_IDENTIFICATION, KIND_TESTING, TimeWindow
 
 __all__ = ["GWindow", "WindowsModel"]
 
 
 @dataclass(frozen=True)
 class GWindow:
-    """A GUI time window: bounds plus a stable identity."""
+    """A GUI time window: bounds, stable identity and kind (id/test)."""
 
     id: int
     start: float
     end: float
+    kind: str = KIND_IDENTIFICATION
 
     @property
     def duration(self) -> float:
@@ -32,9 +33,14 @@ class GWindow:
         return self.end - self.start
 
     @property
+    def is_testing(self) -> bool:
+        """True when this window is a *testing* window."""
+        return self.kind == KIND_TESTING
+
+    @property
     def as_window(self) -> TimeWindow:
         """Pure-core view of this window."""
-        return TimeWindow(self.start, self.end)
+        return TimeWindow(self.start, self.end, self.kind)
 
 
 def _merge(items: list[GWindow], preferred: int | None = None) -> list[GWindow]:
@@ -47,8 +53,10 @@ def _merge(items: list[GWindow], preferred: int | None = None) -> list[GWindow]:
     out: list[GWindow] = []
     for w in ordered:
         if out and w.start <= out[-1].end:  # overlap or touching
-            wid = preferred if preferred in (out[-1].id, w.id) else out[-1].id
-            out[-1] = GWindow(wid, out[-1].start, max(out[-1].end, w.end))
+            prev = out[-1]
+            wid = preferred if preferred in (prev.id, w.id) else prev.id
+            kind = KIND_TESTING if prev.is_testing and w.is_testing else KIND_IDENTIFICATION
+            out[-1] = GWindow(wid, prev.start, max(prev.end, w.end), kind)
         else:
             out.append(w)
     return out
@@ -105,11 +113,11 @@ class WindowsModel(QObject):
         merged = _merge(items, preferred=None)
         self.undo_stack.push(_SnapshotCommand(self, self._windows, merged, text))
 
-    def add(self, start: float, end: float) -> None:
+    def add(self, start: float, end: float, kind: str = KIND_IDENTIFICATION) -> None:
         """Add a window (merged with any overlapping one)."""
         if end <= start:
             return
-        new = GWindow(next(self._next_id), start, end)
+        new = GWindow(next(self._next_id), start, end, kind)
         self._commit(self._windows + [new], "add window")
 
     def edit(self, wid: int, start: float, end: float) -> None:
@@ -118,6 +126,22 @@ class WindowsModel(QObject):
         moved = GWindow(wid, start, max(end, start + 1e-9))
         merged = _merge(others + [moved], preferred=wid)
         self.undo_stack.push(_SnapshotCommand(self, self._windows, merged, "edit window"))
+
+    def set_kind(self, wid: int, kind: str) -> None:
+        """Mark a window as 'identification' or 'testing' (undoable)."""
+        if kind not in (KIND_IDENTIFICATION, KIND_TESTING):
+            return
+        updated = [replace(w, kind=kind) if w.id == wid else w for w in self._windows]
+        self._commit(updated, f"set window {kind}")
+
+    def toggle_kind(self, wid: int) -> None:
+        """Flip a window between identification and testing."""
+        w = next((x for x in self._windows if x.id == wid), None)
+        if w is not None:
+            self.set_kind(
+                wid,
+                KIND_IDENTIFICATION if w.is_testing else KIND_TESTING,
+            )
 
     def remove(self, wid: int) -> None:
         """Remove the window with id ``wid``."""

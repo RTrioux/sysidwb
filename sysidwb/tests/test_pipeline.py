@@ -161,3 +161,53 @@ def test_real_data_end_to_end():
     assert 0.05 < outcome.result.metrics.global_rmse < 2.5  # degC, real data
     for p in outcome.result.params.values():
         assert np.isfinite(p.value) and p.value > 0
+
+
+def test_testing_windows_validation(rc_data):
+    """Windows marked 'testing' are evaluated, never fitted.
+
+    Fit on the first half of the synthetic RC data, evaluate on the second
+    half: the model must not be trained on the testing window, and the
+    validation metrics must be reported separately.
+    """
+    import pytest
+
+    from sysidwb.core.windows import KIND_TESTING, TimeWindow
+    from sysidwb.identify.settings import GreyBoxSettings, IdentifySettings
+    from sysidwb.pipeline import run_pipeline
+    from sysidwb.preprocess.settings import PreprocessSettings
+
+    t0 = rc_data[0].t_start
+    t1 = max(s.t_end for s in rc_data)
+    mid = t0 + (t1 - t0) / 2
+    windows = [
+        TimeWindow(t0, mid - 600.0),                  # identification
+        TimeWindow(mid, t1, KIND_TESTING),            # testing
+    ]
+    pre = PreprocessSettings(timestep_s=300)
+    settings = IdentifySettings(seed=3, greybox=GreyBoxSettings(n_starts=2, max_nfev=120))
+    outcome = run_pipeline(rc_data, windows, pre, settings)
+
+    assert outcome.test_indices == {1}
+    assert outcome.result is not None
+    # the fit used the identification window only
+    assert any("1 window(s)" in w for w in outcome.result.warnings)
+    assert 1 not in outcome.result.sims  # never simulated for the fit
+    # the fitted model was evaluated on the testing window
+    assert 1 in outcome.validation_sims
+    chunk1 = next(c for c in outcome.chunks if c.index == 1)
+    assert outcome.validation_sims[1].shape == (chunk1.n, len(chunk1.outputs))
+    assert outcome.validation is not None and outcome.validation.per_window
+    assert outcome.validation.per_window[0].chunk_index == 1
+    # a decent RC fit on half the data generalizes to the other half
+    assert outcome.validation.global_rmse < 1.0
+
+    # all-testing is rejected
+    all_testing = [TimeWindow(t0, mid - 600.0, KIND_TESTING),
+                   TimeWindow(mid, t1, KIND_TESTING)]
+    with pytest.raises(ValueError, match="identification"):
+        run_pipeline(rc_data, all_testing, pre, settings)
+
+    # without testing windows: behaviour unchanged (no validation)
+    plain = run_pipeline(rc_data, [TimeWindow(t0, mid - 600.0)], pre, settings)
+    assert plain.validation is None and not plain.validation_sims
