@@ -67,8 +67,11 @@ pandas-HDF5 import).
    physical units and per-window/global RMSE and bias.
    **File → Export identified model** (`Ctrl+E`) writes the fitted model as a
    self-describing JSON (structure, parameters with units, settings, windows)
-   or as a **standalone Python loader script** that rebuilds the callable model
-   without the GUI (`model.simulate(x0, u, d, t)`).
+   or as a **standalone Python script** that needs **only numpy**: the
+   one-step model (`f(x, u, d)`), a window simulator, the embedded
+   identification (training) data and a `main()` that re-runs the model on
+   the training windows, prints per-window RMSE/bias and writes a
+   measured-vs-simulated comparison CSV. Zero sysidwb dependency.
 6. **Settings → Preferences**: theme (dark/light), curve line width, window
    edge width, model-overlay color, window color and the curve color cycle —
    persisted to the user config file (`~/.config/sysidwb/preferences.json`),
@@ -88,7 +91,7 @@ pandas-HDF5 import).
 | import | JSON | `pandas.to_json(orient="table")` |
 | export | chunks | one CSV/HDF5 per window, wide format, ZOH grid + `chunks_manifest.json` |
 | export | session | `.json` (+ optional `.h5` embedded data) |
-| export | model | JSON (structure, params+units, settings, windows) or standalone Python loader |
+| export | model | JSON (structure, params+units, settings, windows) or standalone numpy-only Python (f + embedded training data + comparison main) |
 
 ## Architecture — three pipelines
 

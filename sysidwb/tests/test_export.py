@@ -1,4 +1,4 @@
-"""Tests for the identified-model export (JSON payload + Python loader)."""
+"""Tests for the identified-model export (JSON payload + standalone Python)."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ import numpy as np
 
 from sysidwb.core.session import ModelRecord
 from sysidwb.core.windows import TimeWindow
-from sysidwb.identify.export import export_model_json, export_model_python, model_payload
+from sysidwb.identify.export import export_model_json, model_payload
 from sysidwb.identify.settings import IdentifySettings
 from sysidwb.preprocess.settings import PreprocessSettings
 
@@ -19,7 +19,7 @@ def _record() -> ModelRecord:
         method="greybox-rc-output-error",
         structure={
             "nz": 1, "nu": 1, "nd": 0,
-            "input_zones": [0], "outdoor_index": -1,
+            "input_zones": [[0]], "outdoor_index": -1,
         },
         params={"C_zone0": 5.0e6, "eta_input0": 1.0},
         param_meta={
@@ -60,18 +60,57 @@ def test_export_model_json_roundtrip(tmp_path):
     assert data["identification"]["method"] == "greybox-rc-output-error"
 
 
-def test_python_loader_rebuilds_a_simulating_model(tmp_path):
-    """The generated script is valid Python and rebuilds a working model."""
-    path = export_model_python(tmp_path / "model.py", _payload())
+def test_python_export_is_standalone(tmp_path):
+    """The generated script needs only numpy: f(), simulate(), main() + data."""
+    import csv
+
+    from sysidwb.core.series import Role, TimeSeries
+    from sysidwb.core.windows import TimeWindow
+    from sysidwb.identify.export_py import export_model_python
+    from sysidwb.identify.greybox_rc import RCModel, RCStructure
+    from sysidwb.preprocess.chunk import build_chunks
+    from sysidwb.preprocess.settings import PreprocessSettings
+    from sysidwb.tests.conftest import EPOCH
+
+    # an exact adiabatic 1-zone model + the data it generated
+    model = RCModel(
+        RCStructure(nz=1, nu=1, nd=0), {"C_zone0": 5.0e6, "eta_input0_zone0": 1.0}
+    )
+    dt, n = 300.0, 48
+    t = EPOCH + dt * np.arange(n)
+    power = np.where(np.arange(n) % 8 < 4, 1000.0, 0.0)
+    temps = model.simulate(np.array([19.0]), power.reshape(-1, 1), np.empty((n, 0)), t)
+    series = [
+        TimeSeries("temp", t, temps[:, 0], "°C", Role.OUTPUT),
+        TimeSeries("power", t, power, "W", Role.INPUT),
+    ]
+    chunks = build_chunks(
+        series, [TimeWindow(t[0], t[-1])], PreprocessSettings(timestep_s=dt)
+    ).chunks
+    record = _record()
+    payload = _payload()
+    payload["method"] = record.method
+
+    path = export_model_python(tmp_path / "model.py", payload, model, chunks=chunks)
     text = path.read_text(encoding="utf-8")
+    assert "sysidwb" not in text  # zero dependency on this package
+    assert "import numpy" in text
+
     namespace: dict = {}
     exec(compile(text, str(path), "exec"), namespace)  # noqa: S102 - test artifact
-
-    model = namespace["load_model"]()
-    t = np.arange(10.0) * 300.0
-    u = np.zeros((t.size, 1))
-    d = np.empty((t.size, 0))  # nd = 0: no disturbance column
-    y = model.simulate(np.array([19.0]), u, d, t)
-    assert y.shape == (t.size, 1)
-    # A = 0 (adiabatic): no heater, no losses -> temperature stays at x0
-    assert np.allclose(y, 19.0)
+    # the model reproduces exactly on the embedded (rounded) data
+    assert len(namespace["WINDOWS"]) == 1
+    assert namespace["WINDOWS"][0]["outputs"] == ["temp"]
+    out_csv = tmp_path / "cmp.csv"
+    namespace["main"](str(out_csv))
+    rows = list(csv.reader(out_csv.open()))
+    assert rows[0] == ["window", "time", "output", "measured", "simulated", "error"]
+    assert len(rows) == 1 + n  # one output over one window
+    assert all(abs(float(r[-1])) < 1e-3 for r in rows[1:])  # errors ~ 0
+    # f() is one exact step of the model
+    y = model.simulate(
+        np.array([19.0]), power.reshape(-1, 1), np.empty((n, 0)), t
+    )
+    assert np.allclose(
+        namespace["f"](y[0], [power[0]], []), y[1], atol=1e-9
+    )

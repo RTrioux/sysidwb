@@ -1,17 +1,12 @@
-"""Export an identified model: self-describing JSON + standalone Python loader.
+"""Export an identified model as a self-describing JSON payload.
 
 The JSON payload is the recommended interchange format: it embeds the model
 structure, every parameter with unit and description, the identification
 and pre-processing settings, and the windows used — everything needed to
 rebuild and re-simulate the model headless via the method registry.
 
-The Python loader embeds the same payload and calls the registry, so the
-exported model can be used directly from a script (controller, MPC,
-simulation) without the GUI:
-
-    python model.py            # prints the parameters
-    from model import load_model
-    y = load_model().simulate(x0, u, d, t)
+For a numpy-only standalone script (no sysidwb import, embedded training
+data, comparison ``main()``) see :mod:`sysidwb.identify.export_py`.
 """
 
 from __future__ import annotations
@@ -25,7 +20,7 @@ from sysidwb.core.windows import TimeWindow
 from sysidwb.identify.settings import IdentifySettings, settings_to_dict
 from sysidwb.preprocess.settings import PreprocessSettings
 
-__all__ = ["model_payload", "export_model_json", "export_model_python"]
+__all__ = ["model_payload", "export_model_json"]
 
 _FORMAT = "sysidwb-model"
 _VERSION = 1
@@ -76,46 +71,3 @@ def export_model_json(path: str | Path, payload: dict) -> Path:
     return path
 
 
-def export_model_python(path: str | Path, payload: dict) -> Path:
-    """Write a standalone Python script that rebuilds the model.
-
-    The script embeds the payload as a Python literal and uses the method
-    registry, so it works for any registered identification method, GUI
-    not required.  (``repr`` rather than ``json.dumps``: JSON's
-    ``null``/``true`` are not valid Python literals.)
-    """
-    path = Path(path)
-    body = repr(payload)
-    script = f'''"""Model identified with SysID Workbench.
-
-Rebuilt from the embedded payload via the method registry — no GUI needed.
-Requires the ``sysidwb`` package importable (repo root on PYTHONPATH).
-
-Usage:
-    model = load_model()                     # -> callable Model object
-    y = model.simulate(x0, u, d, t)          # x0: (nz,), u: (n, nu),
-                                             # d: (n, nd), t: uniform grid
-"""
-
-from __future__ import annotations
-
-PAYLOAD = {body}
-
-
-def load_model():
-    """Rebuild the identified model (callable: ``simulate(x0, u, d, t)``)."""
-    from sysidwb.identify.registry import get_method
-
-    values = {{name: p["value"] for name, p in PAYLOAD["params"].items()}}
-    spec = get_method(PAYLOAD["method"])
-    return spec.rebuild(PAYLOAD["structure"], values)
-
-
-if __name__ == "__main__":
-    model = load_model()
-    for name, info in model.params.items():
-        unit = f" {{info.unit}}" if info.unit else ""
-        print(f"{{name}} = {{info.value:.6g}}{{unit}}")
-'''
-    path.write_text(script, encoding="utf-8")
-    return path

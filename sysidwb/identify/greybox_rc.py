@@ -101,7 +101,7 @@ class RCModel:
                 B[z, st.nd + k] = self._values[f"eta_input{k}_zone{z}"] / C[z]
         return A, B
 
-    def _discrete(self, dt: float) -> tuple[np.ndarray, np.ndarray]:
+    def discrete(self, dt: float) -> tuple[np.ndarray, np.ndarray]:
         """Exact ZOH discretization ``(F, G)`` at step ``dt``.
 
         Computed as the block matrix exponential ``expm([[A·dt, B·dt], [0, 0]])``
@@ -150,7 +150,7 @@ class RCModel:
         w = np.hstack([d, u])
         if not np.isfinite(w).all() or not np.isfinite(x0).all():
             raise IdentError("NaN in simulation inputs — check NaN policy / window bounds")
-        F, G = self._discrete(dt)
+        F, G = self.discrete(dt)
         sys = StateSpace(F, G, np.eye(st.nz), np.zeros((st.nz, w.shape[1])), dt=dt)
         out = dlsim(sys, w, x0=np.asarray(x0, dtype=np.float64))
         return np.asarray(out[1])  # (t_out, y_out[, x_out]) depending on scipy version

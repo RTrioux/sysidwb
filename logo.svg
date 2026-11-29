@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <title>System identification app logo: parabola cost function with glowing minimum</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0.25" y2="1">
+      <stop offset="0" stop-color="#2c3037"/>
+      <stop offset="1" stop-color="#0e1013"/>
+    </linearGradient>
+    <radialGradient id="vignette" cx="0.5" cy="0.42" r="0.75">
+      <stop offset="0" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="0.72" stop-color="#000000" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000000" stop-opacity="0.38"/>
+    </radialGradient>
+    <linearGradient id="edge" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.12"/>
+      <stop offset="0.25" stop-color="#ffffff" stop-opacity="0.03"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <radialGradient id="dotGrad" cx="0.35" cy="0.3" r="0.9">
+      <stop offset="0" stop-color="#ffe9b0"/>
+      <stop offset="0.45" stop-color="#ffb04a"/>
+      <stop offset="1" stop-color="#ef7f12"/>
+    </radialGradient>
+    <radialGradient id="dotGlow" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#ff9d2e" stop-opacity="0.5"/>
+      <stop offset="0.5" stop-color="#ff9d2e" stop-opacity="0.16"/>
+      <stop offset="1" stop-color="#ff9d2e" stop-opacity="0"/>
+    </radialGradient>
+    <filter id="blurBig" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="16"/>
+    </filter>
+    <filter id="blurMid" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="8"/>
+    </filter>
+    <filter id="blurSm" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="3"/>
+    </filter>
+  </defs>
+
+  <!-- Background -->
+  <rect x="0" y="0" width="512" height="512" rx="115" fill="url(#bg)"/>
+  <rect x="0" y="0" width="512" height="512" rx="115" fill="url(#vignette)"/>
+
+  <!-- Cost function curve: glow layers, then core -->
+  <path d="M 106 170 Q 256 430 406 170" fill="none" stroke="#8fc2ff" stroke-width="58" stroke-linecap="round" opacity="0.10" filter="url(#blurBig)"/>
+  <path d="M 106 170 Q 256 430 406 170" fill="none" stroke="#8fc2ff" stroke-width="36" stroke-linecap="round" opacity="0.22" filter="url(#blurMid)"/>
+  <path d="M 106 170 Q 256 430 406 170" fill="none" stroke="#b9d9ff" stroke-width="22" stroke-linecap="round" opacity="0.5" filter="url(#blurSm)"/>
+  <path d="M 106 170 Q 256 430 406 170" fill="none" stroke="#e9f2fc" stroke-width="14" stroke-linecap="round"/>
+
+  <!-- Glowing minimum -->
+  <circle cx="256" cy="300" r="110" fill="url(#dotGlow)"/>
+  <circle cx="256" cy="300" r="34" fill="url(#dotGrad)"/>
+
+  <!-- Subtle top edge highlight -->
+  <rect x="1.5" y="1.5" width="509" height="509" rx="113.5" fill="none" stroke="url(#edge)" stroke-width="3"/>
+</svg>

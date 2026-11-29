@@ -778,3 +778,15 @@ def test_confirm_wiring_choices(qt_app, monkeypatch):
     win.wiring.reset()
     assert win.runs._confirm_wiring() is True  # arx: no wiring needed
     assert _FakeBox.last is None
+
+
+def test_app_icon_loads(qt_app):
+    """logo.svg is picked up as the application/window icon."""
+    from PyQt6.QtGui import QIcon
+
+    from sysidwb.gui.icon import app_icon
+
+    icon = app_icon()
+    assert isinstance(icon, QIcon)
+    assert not icon.isNull(), "logo.svg must render (QtSvg)"
+    assert icon.pixmap(64, 64).width() == 64

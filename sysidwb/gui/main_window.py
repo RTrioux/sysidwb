@@ -10,6 +10,7 @@ from sysidwb.core.importer import ImportResult, import_file
 from sysidwb.core.series import Role, TimeSeries
 from sysidwb.core.session import ModelRecord
 from sysidwb.gui.dialogs import ExportChunksDialog, SettingsDialog
+from sysidwb.gui.icon import app_icon
 from sysidwb.gui.plot_stack import PlotStack
 from sysidwb.gui.report_dock import ReportDock
 from sysidwb.gui.run_controller import RunController
@@ -34,6 +35,7 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("SysID Workbench")
+        self.setWindowIcon(app_icon())
         self.resize(1400, 900)
 
         # state -----------------------------------------------------------
