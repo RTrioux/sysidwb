@@ -15,10 +15,10 @@ import pyqtgraph as pg
 from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import QScrollArea, QVBoxLayout, QWidget
 
+from sysidwb.core.preferences import current as current_prefs
 from sysidwb.core.series import TimeSeries
 from sysidwb.gui.interactions import TimeAxisItem, WheelToScrollFilter
 from sysidwb.gui.panel import Panel
-from sysidwb.gui.theme import MODEL_COLOR
 
 __all__ = ["Panel", "PlotStack"]
 
@@ -37,6 +37,7 @@ class PlotStack(QWidget):
         self.panels: list[Panel] = []
         self._select_mode = False
         self._zoom_mode = False
+        self._context_menu = None
         self._overlays: dict[str, list[tuple[np.ndarray, np.ndarray]]] = {}
         self._container = QWidget()
         self._layout = QVBoxLayout(self._container)
@@ -59,6 +60,7 @@ class PlotStack(QWidget):
         panel = Panel(tz, self._wheel_filter)
         if self.panels:
             panel.item.setXLink(self.panels[0].item)
+        panel.viewbox.context_menu = self._context_menu
         self.panels.append(panel)
         self._layout.addWidget(panel.widget)
         vb = panel.viewbox
@@ -154,6 +156,37 @@ class PlotStack(QWidget):
             (start, end) = self.panels[0].item.getViewBox().viewRange()[0]
             self.zoom_around((start + end) / 2, factor)
 
+    def zoom_y(self, factor: float) -> None:
+        """Zoom Y in (factor < 1) / out (factor > 1) around each panel's center."""
+        for panel in self.panels:
+            vb = panel.item.getViewBox()
+            (y0, y1) = vb.viewRange()[1]
+            center = (y0 + y1) / 2
+            span = max((y1 - y0) * factor, 1e-12)
+            vb.setYRange(center - span / 2, center + span / 2, padding=0)
+
+    def fit_y(self) -> None:
+        """Auto-fit the Y range of every panel."""
+        for panel in self.panels:
+            panel.item.enableAutoRange(axis="y", enable=True)
+
+    def refresh_style(self) -> None:
+        """Re-draw every curve/overlay with the current preferences."""
+        prefs = current_prefs()
+        for panel in self.panels:
+            panel.refresh_style()
+            for key, curve in panel.curves.items():
+                if key.startswith("__overlay__"):
+                    curve.setPen(
+                        pg.mkPen(prefs.model_color, width=2, style=Qt.PenStyle.DashLine)
+                    )
+
+    def set_context_menu(self, menu) -> None:
+        """Install the project-specific right-click menu on every panel."""
+        self._context_menu = menu
+        for panel in self.panels:
+            panel.viewbox.context_menu = menu
+
     def set_timezone(self, tz: str) -> None:
         for panel in self.panels:
             axis = panel.item.getAxis("bottom")
@@ -209,8 +242,8 @@ class PlotStack(QWidget):
         if key in panel.curves:
             panel.curves[key].setData(x=x, y=y)
             return
-        pen = pg.mkPen(MODEL_COLOR, width=2, style=Qt.PenStyle.DashLine)
-        label = f"<span style='color:{MODEL_COLOR}'>&#9881; {name} (model)</span>"
+        pen = pg.mkPen(current_prefs().model_color, width=2, style=Qt.PenStyle.DashLine)
+        label = f"<span style='color:{current_prefs().model_color}'>&#9881; {name} (model)</span>"
         curve = panel.item.plot(x, y, pen=pen, name=label, connect="finite")
         curve.setZValue(5)
         panel.curves[key] = curve

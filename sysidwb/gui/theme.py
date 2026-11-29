@@ -16,9 +16,7 @@ ROLE_COLORS: dict[Role, str] = {
     Role.DISTURBANCE: "#0ca678",
     Role.UNUSED: "#868e96",
 }
-
-#: Fixed color of identified-model overlays (always distinct from data).
-MODEL_COLOR = "#f59f00"
+# Model overlay color now lives in preferences (core/preferences.py).
 
 _DARK_FG = "#c9c9c9"
 _DARK_BG = "#1b1b1b"

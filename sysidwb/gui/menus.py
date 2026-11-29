@@ -1,13 +1,15 @@
-"""Menu bar and toolbar construction: all QActions of the main window."""
+"""Menu bar, context menu and tool strip: all QActions of the main window."""
 
 from __future__ import annotations
 
+from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QAction, QActionGroup, QKeySequence, QShortcut
-from PyQt6.QtWidgets import QMenuBar, QToolBar
+from PyQt6.QtWidgets import QMenu, QMenuBar, QToolBar, QToolButton
 
+from sysidwb.core import preferences
 from sysidwb.gui.widgets import add_menu, make_action
 
-__all__ = ["build_actions"]
+__all__ = ["build_actions", "build_tool_strip", "build_context_menu"]
 
 
 def build_actions(win) -> dict[str, QAction]:
@@ -72,11 +74,27 @@ def build_actions(win) -> dict[str, QAction]:
         win, "Zoom &out X", lambda: win.stack.zoom_out(2.0), shortcut="Ctrl+-",
         tooltip="Zoom out 2x around the current view center",
     )
+    act["zoom_in_y"] = make_action(
+        win, "Zoom in &Y", lambda: win.stack.zoom_y(0.5),
+        tooltip="Zoom in 2x around each panel's vertical center",
+    )
+    act["zoom_out_y"] = make_action(
+        win, "Zoom ou&t Y", lambda: win.stack.zoom_y(2.0),
+        tooltip="Zoom out 2x around each panel's vertical center",
+    )
+    act["fit_y"] = make_action(
+        win, "Fit &Y (auto)", lambda: win.stack.fit_y(),
+        tooltip="Auto-fit the vertical range of every panel",
+    )
+    act["preferences"] = make_action(
+        win, "&Preferences…", win._edit_preferences,
+        tooltip="Theme, line thickness, colors (saved in the user config file)",
+    )
     act["theme"] = make_action(
         win, "&Dark theme", None, checkable=True,
-        tooltip="Toggle dark/light theme",
+        tooltip="Toggle dark/light theme (persisted in preferences)",
     )
-    act["theme"].setChecked(True)
+    act["theme"].setChecked(preferences.current().theme == "dark")
     act["theme"].toggled.connect(win._toggle_theme)
     QShortcut(QKeySequence("Del"), win).activated.connect(win._remove_selected)
     # the two tools are mutually exclusive; Esc always returns to pan
@@ -92,6 +110,7 @@ def build_actions(win) -> dict[str, QAction]:
     QShortcut(QKeySequence("Esc"), win).activated.connect(_esc_to_pan)
 
     # menus ------------------------------------------------------------------
+    win.act = act  # context menu / tool strip helpers reference the actions
     add_menu(
         bar, "&File",
         [act["import"], act["open"], act["save"], "-", act["export"], "-", act["quit"]],
@@ -101,26 +120,83 @@ def build_actions(win) -> dict[str, QAction]:
     add_menu(
         bar, "&View",
         [
-            act["select_window"], act["zoom_in"], act["zoom_out"], act["reset_zoom"],
-            act["add_panel"], act["theme"], "-",
+            act["select_window"], act["zoom_in"], act["zoom_out"],
+            act["zoom_in_y"], act["zoom_out_y"], act["fit_y"],
+            act["reset_zoom"], act["add_panel"], act["theme"], "-",
             *[win.docks[name].toggleViewAction() for name in win.docks],
         ],
     )
+    add_menu(bar, "&Settings", [act["preferences"]])
 
-    # toolbar ------------------------------------------------------------------
-    toolbar = QToolBar("Tools")
-    toolbar.setObjectName("tools_toolbar")
-    toolbar.setMovable(False)
-    for action in (
-        act["run"],
-        None,
-        act["select_window"], act["zoom_in"], act["zoom_out"], act["reset_zoom"],
-        None,
-        act["add_panel"], act["theme"],
-    ):
-        if action is None:
-            toolbar.addSeparator()
-        else:
-            toolbar.addAction(action)
-    win.addToolBar(toolbar)
+    # context menu (right-click on any plot) ----------------------------------
+    win.stack.set_context_menu(build_context_menu(win))
+
+    # vertical tool strip, docked at the left of the plots ---------------------
+    strip = build_tool_strip(win)
+    layout = win.centralWidget().layout()
+    layout.insertWidget(0, strip)
     return act
+
+
+def build_tool_strip(win) -> QToolBar:
+    """Narrow vertical strip of tool buttons next to the plots."""
+    strip = QToolBar("Tools", win)
+    strip.setObjectName("tools_strip")
+    strip.setOrientation(Qt.Orientation.Vertical)
+    strip.setMovable(False)
+    strip.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+    strip.setFixedWidth(72)
+    # (label, action) — buttons share the action state (checkable too)
+    buttons = [
+        ("Run", win.act["run"]),
+        ("Win", win.act["select_window"]),
+        ("X+", win.act["zoom_in"]),
+        ("X−", win.act["zoom_out"]),
+        ("Y+", win.act["zoom_in_y"]),
+        ("Y−", win.act["zoom_out_y"]),
+        ("FitY", win.act["fit_y"]),
+        ("Fit", win.act["reset_zoom"]),
+        ("Panel+", win.act["add_panel"]),
+        ("Theme", win.act["theme"]),
+    ]
+    strip.addSeparator()
+    for label, action in buttons:
+        button = QToolButton(strip)
+        button.setDefaultAction(action)
+        button.setText(label)
+        button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        strip.addWidget(button)
+    return strip
+
+
+def build_context_menu(win) -> QMenu:
+    """Project-specific right-click menu for the plots."""
+    menu = QMenu("Plot menu", win)
+
+    def refresh_enabled() -> None:
+        win.act["remove_window"].setEnabled(win.model.selected() is not None)
+
+    win.act["add_window"] = make_action(
+        win, "&Add window (current view)", win._add_window_from_view,
+        tooltip="Add a window covering the visible time range",
+    )
+    win.act["remove_window"] = make_action(
+        win, "&Remove selected window", win._remove_selected,
+        tooltip="Remove the selected window (or Del)",
+    )
+    menu.aboutToShow.connect(refresh_enabled)
+    menu.addAction(win.act["run"])
+    menu.addSeparator()
+    menu.addAction(win.act["add_window"])
+    menu.addAction(win.act["remove_window"])
+    menu.addSeparator()
+    menu.addAction(win.act["select_window"])
+    menu.addAction(win.act["zoom_in"])
+    menu.addAction(win.act["zoom_out"])
+    menu.addAction(win.act["zoom_in_y"])
+    menu.addAction(win.act["zoom_out_y"])
+    menu.addAction(win.act["fit_y"])
+    menu.addAction(win.act["reset_zoom"])
+    menu.addSeparator()
+    menu.addAction(win.act["preferences"])
+    return menu

@@ -16,6 +16,16 @@ def _make_window(qt_app):
     return MainWindow()
 
 
+@pytest.fixture(autouse=True)
+def isolated_prefs(tmp_path, monkeypatch):
+    """Keep tests away from the real user config file."""
+    import sysidwb.core.preferences as preferences
+
+    monkeypatch.setattr(preferences, "config_path", lambda: tmp_path / "preferences.json")
+    preferences.set_current(preferences.Preferences())
+    yield preferences
+
+
 def _mini_import():
     t = 1.7e9 + 300.0 * np.arange(30)
     series = [
@@ -161,11 +171,13 @@ def test_zoom_math_and_esc_back_to_default(qt_app):
 
 def test_overlay_segments_accumulate(qt_app):
     """Every window's simulation shows as its own overlay segment."""
-    from sysidwb.gui.theme import MODEL_COLOR
+    from sysidwb.core.preferences import Preferences
+
+    model_color = Preferences().model_color
 
     win = _make_window(qt_app)
     win.apply_import(_mini_import())
-    t = win.series[0].t  # 30 samples
+    t = win.series[0].t
     seg1 = (t[:20], 18 + 0.1 * np.arange(20))
     seg2 = (t[25:], 17 + 0.1 * np.arange(t.size - 25))
     assert win.stack.overlay_segment("temp", *seg1)
@@ -176,7 +188,7 @@ def test_overlay_segments_accumulate(qt_app):
     assert np.count_nonzero(np.isnan(x)) == 2  # line breaks between windows
     # first segment values preserved after adding the second
     assert y[0] == pytest.approx(seg1[1][0])
-    assert MODEL_COLOR != win.stack.panels[0].color_of("temp")
+    assert model_color != win.stack.panels[0].color_of("temp")
     # clearing removes everything
     win.stack.clear_overlays()
     assert "__overlay__temp" not in win.stack.panels[0].curves
@@ -382,3 +394,123 @@ def test_run_shows_progress(qt_app):
     assert win.report_dock._result is not None
     assert seen_values, "progress updates must be emitted during the fit"
     assert win.runs.progress is None  # dialog closed after the run
+
+
+def test_edge_grab_from_outside(qt_app):
+    """The <-> grab zone extends OUTSIDE the window edge too."""
+    win = _make_window(qt_app)
+    win.resize(1300, 900)
+    win.show()
+    t = 1.7e9 + 300.0 * np.arange(120)
+    win.apply_import(ImportResult(
+        [TimeSeries("temp", t, 18 + 0.05 * np.arange(120), "°C")], None, "synthetic"))
+    QApplication.processEvents()
+    t0, t1 = t[0], t[-1]
+    span = t1 - t0
+    win.stack.set_x_range(t0, t1)
+    QApplication.processEvents()
+    win.model.add(t0 + 0.3 * span, t0 + 0.7 * span)
+    QApplication.processEvents()
+    w = win.model.windows()[0]
+    region = win.overlay._regions[w.id][0]
+    # padded bounding rect extends past the edge by the grab pad
+    pad = region._pad_data()
+    assert pad > 0
+    rect = region.boundingRect()
+    assert rect.left() < w.start and rect.right() > w.end
+    # edge_at works from inside and outside the window
+    assert region.edge_at(w.start + pad / 2) == 0
+    assert region.edge_at(w.start - pad / 2) == 0  # outside the window
+    assert region.edge_at(w.end - pad / 2) == 1
+    assert region.edge_at(w.end + pad / 2) == 1  # outside the window
+    assert region.edge_at((w.start + w.end) / 2) is None
+
+
+def test_live_resize_syncs_all_panels(qt_app):
+    """While dragging an edge, every panel's region copy follows live."""
+    win = _make_window(qt_app)
+    win.apply_import(_mini_import())
+    t0 = win.series[0].t_start
+    span = win.series[0].t_end - t0
+    win.model.add(t0 + 0.2 * span, t0 + 0.6 * span)
+    wid = win.model.windows()[0].id
+    copies = win.overlay._regions[wid]
+    assert len(copies) == len(win.stack.panels)
+    # simulate the live signal emitted during a drag
+    new_bounds = (t0 + 0.1 * span, t0 + 0.7 * span)
+    copies[0].sig_edge_live.emit(wid, *new_bounds)
+    for region in copies:
+        assert region.getRegion() == new_bounds
+    # the live path must not touch the undo stack (commit happens on release)
+    assert win.model.windows()[0].as_window.start != new_bounds[0]
+
+
+def test_zoom_y_and_fit_y(qt_app):
+    """Y zoom buttons change each panel's vertical range independently."""
+    win = _make_window(qt_app)
+    win.apply_import(_mini_import())
+    ranges = [panel.item.getViewBox().viewRange()[1] for panel in win.stack.panels]
+    win.stack.zoom_y(0.5)  # zoom in 2x
+    after = [panel.item.getViewBox().viewRange()[1] for panel in win.stack.panels]
+    for (y0, y1), (a0, a1) in zip(ranges, after, strict=True):
+        assert (a1 - a0) == pytest.approx(0.5 * (y1 - y0), rel=0.01)
+    win.stack.fit_y()
+    for panel in win.stack.panels:
+        vb = panel.item.getViewBox()
+        assert vb.state["autoRange"][1]  # Y auto-range re-enabled
+
+
+def test_preferences_apply_and_persist(qt_app, isolated_prefs):
+    """Line width/colors from the dialog apply to plots and persist to disk."""
+    win = _make_window(qt_app)
+    win.apply_import(_mini_import())
+    from sysidwb.gui.preferences_dialog import PreferencesDialog
+
+    dlg = PreferencesDialog(win)
+    dlg.line_width.setValue(3.0)
+    dlg.theme.setCurrentText("light")
+    prefs = dlg.result_prefs()
+    assert prefs.line_width == 3.0 and prefs.theme == "light"
+    isolated_prefs.set_current(prefs)
+    isolated_prefs.save(prefs)
+    path = isolated_prefs.config_path()
+    assert path.exists()
+    win.stack.refresh_style()
+    curve = win.stack.panels[0].curves["temp"]
+    assert curve.opts["pen"].widthF() == pytest.approx(3.0)
+    # round-trip through load()
+    loaded = isolated_prefs.load()
+    assert loaded.line_width == 3.0 and loaded.theme == "light"
+    # reset restores defaults
+    defaults = isolated_prefs.reset()
+    assert defaults.line_width == isolated_prefs.Preferences().line_width
+
+
+def test_context_menu_and_tool_strip(qt_app):
+    """Right-click shows project actions; the vertical strip exposes tools."""
+    win = _make_window(qt_app)
+    win.apply_import(_mini_import())
+    # context menu installed on every panel's viewbox
+    menu = win.stack.panels[0].viewbox.context_menu
+    assert menu is not None
+    labels = [action.text() for action in menu.actions() if action.text()]
+    assert any("Add window" in text for text in labels)
+    assert any("Remove selected" in text for text in labels)
+    assert any("Zoom in &Y" in text for text in labels)
+    # remove-window enabled only when a window is selected
+    remove = win.act["remove_window"]
+    menu.aboutToShow.emit()  # first show: nothing selected -> disabled
+    assert remove.isEnabled() is False
+    t0 = win.series[0].t_start
+    span = win.series[0].t_end - t0
+    win.model.add(t0 + 0.2 * span, t0 + 0.6 * span)
+    win.model.select(win.model.windows()[0].id)
+    menu.aboutToShow.emit()  # refresh enable state as Qt would
+    assert remove.isEnabled() is True
+    # vertical tool strip lives left of the plot stack, with the Y zoom tools
+    from PyQt6.QtWidgets import QToolBar, QToolButton
+
+    strip = win.centralWidget().findChild(QToolBar, "tools_strip")
+    assert strip is not None
+    texts = {b.text() for b in strip.findChildren(QToolButton)}
+    assert {"X+", "X−", "Y+", "Y−", "FitY", "Win"} <= texts

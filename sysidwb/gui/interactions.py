@@ -25,7 +25,7 @@ from sysidwb.gui.format import safe_zone
 __all__ = ["TimeAxisItem", "DrawViewBox", "WheelToScrollFilter", "CLICK_PX", "EDGE_PX"]
 
 CLICK_PX = 5.0  # screen px below which a "drag" counts as a click
-EDGE_PX = 12.0  # screen px grab zone around a window edge
+EDGE_PX = 24.0  # screen px grab zone around a window edge (both sides)
 
 
 class TimeAxisItem(pg.AxisItem):
@@ -79,6 +79,12 @@ class DrawViewBox(pg.ViewBox):
         self._band: pg.LinearRegionItem | None = None
         self._zoom_x0 = 0.0
         self.cursor_mode: Qt.CursorShape | None = None  # restored by hover exits
+        self.context_menu = None  # project-specific menu (replaces pyqtgraph's)
+
+    def raiseContextMenu(self, ev):  # noqa: N802 (pyqtgraph API)
+        """Pop the project menu instead of pyqtgraph's default viewbox menu."""
+        if self.context_menu is not None:
+            self.context_menu.popup(ev.screenPos().toPoint())
 
     # ------------------------------------------------------------------ wheel
     def wheelEvent(self, ev, axis=None):  # noqa: N802 (pyqtgraph API)

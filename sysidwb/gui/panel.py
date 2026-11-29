@@ -6,6 +6,7 @@ import pyqtgraph as pg
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QWidget
 
+from sysidwb.core.preferences import current
 from sysidwb.core.series import TimeSeries
 from sysidwb.gui.interactions import DrawViewBox, TimeAxisItem, WheelToScrollFilter
 from sysidwb.gui.theme import badge_html
@@ -34,27 +35,37 @@ class Panel:
         self.item.showGrid(x=True, y=True, alpha=0.2)
         self.item.addLegend(offset=(4, 4))
         self.curves: dict[str, pg.PlotDataItem] = {}
+        self.series_map: dict[str, TimeSeries] = {}
         self._colors: dict[str, str] = {}
 
+    # ------------------------------------------------------------------ curves
     def add_series(self, series: TimeSeries) -> None:
-        """Draw the series as ZOH stairs with downsampling for fluid zoom."""
+        """Draw the series as ZOH stairs (color/width from preferences)."""
         if series.name in self.curves:
             self.remove_series(series.name)
-        hexcolor = pg.intColor(len(self.curves), hues=9, values=6).name()
+        prefs = current()
+        hexcolor = prefs.curve_colors[len(self.curves) % len(prefs.curve_colors)]
         x, y = series.stairs()
         curve = self.item.plot(
-            x, y, pen=pg.mkPen(hexcolor, width=1),
+            x, y, pen=pg.mkPen(hexcolor, width=prefs.line_width),
             name=badge_html(series.name, series.role), connect="finite",
         )
         curve.setDownsampling(auto=True, method="peak")
         curve.setClipToView(True)
         self.curves[series.name] = curve
+        self.series_map[series.name] = series
         self._colors[series.name] = hexcolor
 
     def remove_series(self, name: str) -> None:
         if name in self.curves:
             self.item.removeItem(self.curves.pop(name))
             self._colors.pop(name, None)
+            self.series_map.pop(name, None)
+
+    def refresh_style(self) -> None:
+        """Re-draw all curves with the current preferences (color/width)."""
+        for series in list(self.series_map.values()):
+            self.add_series(series)
 
     def color_of(self, name: str) -> str | None:
         """Pen color of the curve for ``name`` (None if not plotted here)."""

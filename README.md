@@ -33,19 +33,24 @@ pandas-HDF5 import).
    horizontally synchronized. **The mouse wheel scrolls the stack vertically**
    (never zooms). **Left-drag pans** (middle-drag too).
 3. **Time windows**: default interactions without any tool active:
-   - drag on a *window edge* (cursor ↔) resizes that boundary live — both shrink
-     and extend; dragging **inside** a window pans the signals (the window never
-     moves); clicking a window selects it (highlighted everywhere);
-   - **Select window** tool (toolbar, dock button "Select window" next to
-     "Add at view", or `W`): drag on the plots to select a new time window;
+   - drag near a *window edge* (cursor ↔) resizes that boundary live — the
+     grab zone is generous (~24 px, on **both sides** of the edge) and every
+     panel follows the resize live; dragging **inside** a window pans the
+     signals (the window never moves); clicking a window selects it;
+   - **Select window** tool (vertical strip, dock button next to "Add at
+     view", `W`, or right-click): drag on the plots to select a new window;
    - `Del` removes the selected window; overlapping/touching windows merge
      automatically; edits are undoable (`Ctrl+Z`/`Ctrl+Y`);
    - with no window, the whole loaded range is used.
-4. **X zoom** is explicit, MATLAB-style:
-   - *Zoom in X* (toggle, `Ctrl++`): drag a rubber band, or single-click to zoom
-     2× around the click;
-   - *Zoom out X* (`Ctrl+-`): 2× out around the view center; *Reset zoom* (`Ctrl+0`);
-   - **`Esc` always returns to pan** (from either tool).
+4. **Zoom tools** live in the narrow vertical strip docked at the left of
+   the plots (also in the View menu and the right-click context menu):
+   - *X+* (toggle, `Ctrl++`): drag a rubber band, or single-click to zoom
+     2× around the click; *X−*: 2× out around the view center;
+   - *Y+ / Y−*: 2× in/out around each panel's vertical center; *FitY*:
+     auto-fit Y; *Fit* (`Ctrl+0`): fit X to the data;
+   - **`Esc` always returns to pan**.
+   Right-clicking a plot opens the project context menu (run identification,
+   add/remove window, zoom tools, preferences) instead of pyqtgraph's menu.
 5. **Identification → Run identification** (`F5`): windows are cut and resampled
    (ZOH) on a uniform grid, the model is fitted by output-error minimization in a
    worker thread — a **progress dialog appears immediately** and updates at every
@@ -53,7 +58,11 @@ pandas-HDF5 import).
    simulated output is overlaid **for every window** (dashed amber segments) each
    initialized at its window's start. The report dock shows parameters with
    physical units and per-window/global RMSE and bias.
-6. **File → Save/Open session** (`Ctrl+S`/`Ctrl+O`): lossless JSON round-trip of
+6. **Settings → Preferences**: theme (dark/light), curve line width, window
+   edge width, model-overlay color, window color and the curve color cycle —
+   persisted to the user config file (`~/.config/sysidwb/preferences.json`),
+   with a **Reset to defaults** button. The theme choice survives restarts.
+7. **File → Save/Open session** (`Ctrl+S`/`Ctrl+O`): lossless JSON round-trip of
    data (reference or embedded), roles, units, panels, windows, settings and the
    identified model. **Identification → Export chunks** writes the pre-processed
    windows.

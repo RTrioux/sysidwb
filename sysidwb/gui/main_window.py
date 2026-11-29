@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QCloseEvent
-from PyQt6.QtWidgets import QFileDialog, QMainWindow, QMessageBox
+from PyQt6.QtWidgets import QFileDialog, QHBoxLayout, QMainWindow, QMessageBox, QWidget
 
 from sysidwb.core.importer import ImportResult, import_file
 from sysidwb.core.series import Role, TimeSeries
@@ -44,9 +44,14 @@ class MainWindow(QMainWindow):
         self.record: ModelRecord | None = None
         self.last_chunks: list = []
 
-        # gui -------------------------------------------------------------
+        # gui -----------------------------------------------------------
         self.stack = PlotStack()
-        self.setCentralWidget(self.stack)
+        container = QWidget()
+        layout = QHBoxLayout(container)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(self.stack)
+        self.setCentralWidget(container)
         self.model = WindowsModel(self)
         self.overlay = WindowOverlay(self.stack, self.model, self)
         self.series_dock = SeriesDock()
@@ -208,6 +213,38 @@ class MainWindow(QMainWindow):
         self.status(f"settings: timestep {self.pre.timestep_label}, tz {self.pre.timezone}, "
                     f"method {self.ident.method}")
 
+    # ------------------------------------------------------------------ settings
+    def _edit_preferences(self) -> None:
+        """Settings → Preferences: theme, line width, colors (persisted)."""
+        from PyQt6.QtWidgets import QApplication
+
+        from sysidwb.core import preferences as prefs_mod
+        from sysidwb.gui.preferences_dialog import PreferencesDialog
+
+        dialog = PreferencesDialog(self)
+        if dialog.exec() != PreferencesDialog.DialogCode.Accepted.value:
+            return
+        prefs = dialog.result_prefs()
+        prefs_mod.set_current(prefs)
+        prefs_mod.save(prefs)
+        apply_theme(QApplication.instance(), prefs.theme == "dark")
+        self.act["theme"].setChecked(prefs.theme == "dark")
+        self.stack.refresh_style()
+        self.overlay.sync_windows(self.model.windows())  # restyle regions
+        self.status(f"preferences saved to {prefs_mod.save(prefs)}")
+
+    def _toggle_theme(self, dark: bool) -> None:
+        from PyQt6.QtWidgets import QApplication
+
+        from sysidwb.core import preferences as prefs_mod
+
+        apply_theme(QApplication.instance(), dark)
+        self.window_dock.refresh(self.model.windows())
+        prefs = prefs_mod.current()
+        prefs.theme = "dark" if dark else "light"
+        prefs_mod.set_current(prefs)
+        prefs_mod.save(prefs)
+
     # --------------------------------------------------------------------- view
     def _add_panel(self) -> None:
         self.stack.add_panel(self.pre.timezone)
@@ -216,12 +253,6 @@ class MainWindow(QMainWindow):
         if self.series:
             self.stack.reset_zoom((min(s.t_start for s in self.series),
                                    max(s.t_end for s in self.series)))
-
-    def _toggle_theme(self, dark: bool) -> None:
-        from PyQt6.QtWidgets import QApplication
-
-        apply_theme(QApplication.instance(), dark)
-        self.window_dock.refresh(self.model.windows())
 
     def closeEvent(self, event: QCloseEvent) -> None:  # noqa: N802 (Qt API)
         self.runs.cancel_and_wait()
