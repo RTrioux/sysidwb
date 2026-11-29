@@ -1,0 +1,151 @@
+"""Plot interaction primitives: time axis, draw/zoom viewbox, wheel scrolling.
+
+These are the low-level pieces used by :mod:`sysidwb.gui.plot_stack`:
+
+- :class:`TimeAxisItem` — timezone-aware tick labels;
+- :class:`DrawViewBox` — left-drag semantics switchable per mode:
+  ``draw_mode`` drags new time windows, ``zoom_mode`` rubbers a zoom-in
+  range (MATLAB-style; a click zooms 2x around the click);
+- :class:`WheelToScrollFilter` — the mouse wheel scrolls the plot stack
+  vertically instead of zooming.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+
+import pyqtgraph as pg
+from PyQt6.QtCore import QEvent, QObject, Qt, pyqtSignal
+from PyQt6.QtGui import QWheelEvent
+from PyQt6.QtWidgets import QScrollBar
+
+from sysidwb.gui.format import safe_zone
+
+__all__ = ["TimeAxisItem", "DrawViewBox", "WheelToScrollFilter", "CLICK_PX", "EDGE_PX"]
+
+CLICK_PX = 5.0  # screen px below which a "drag" counts as a click
+EDGE_PX = 12.0  # screen px grab zone around a window edge
+
+
+class TimeAxisItem(pg.AxisItem):
+    """Time axis formatting (tz-aware, precision adapts to zoom)."""
+
+    def __init__(self, tz: str = "UTC", **kwargs) -> None:
+        super().__init__(**kwargs)
+        self.tz = tz
+
+    def tickStrings(self, values, scale, spacing):  # noqa: N802 (pyqtgraph API)
+        zone = safe_zone(self.tz)
+        if spacing >= 180 * 86400:
+            fmt = "%Y-%m"
+        elif spacing >= 3 * 86400:
+            fmt = "%d %b"
+        elif spacing >= 600:
+            fmt = "%d %b %H:%M"
+        else:
+            fmt = "%H:%M"
+        return [dt.datetime.fromtimestamp(v, zone).strftime(fmt) for v in values]
+
+
+class DrawViewBox(pg.ViewBox):
+    """ViewBox with drag-to-draw and drag-to-zoom modes (left button).
+
+    Signals are emitted in *view* (data) coordinates:
+
+    - ``sig_draw_started/moved/finished(x0, x1)`` — window drawing;
+    - ``sig_zoom_selected(x0, x1)`` — rubber-band zoom-in (drag);
+    - ``sig_zoom_click(x)`` — click zoom-in (zooms 2x around ``x``).
+    """
+
+    draw_mode = False
+    zoom_mode = False
+    sig_draw_started = pyqtSignal(float)
+    sig_draw_moved = pyqtSignal(float)
+    sig_draw_finished = pyqtSignal(float, float)
+    sig_zoom_started = pyqtSignal(float)
+    sig_zoom_moved = pyqtSignal(float)
+    sig_zoom_selected = pyqtSignal(float, float)
+    sig_zoom_click = pyqtSignal(float)
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self._band: pg.LinearRegionItem | None = None
+        self._zoom_x0 = 0.0
+        self.cursor_mode: Qt.CursorShape | None = None  # restored by hover exits
+
+    # ------------------------------------------------------------------ wheel
+    def wheelEvent(self, ev, axis=None):  # noqa: N802 (pyqtgraph API)
+        """Never zoom on the wheel — the stack scrolls instead (see filter)."""
+        ev.ignore()
+
+    # ------------------------------------------------------------------ drags
+    def _band_remove(self) -> None:
+        if self._band is not None:
+            self.removeItem(self._band)
+            self._band = None
+
+    def _band_update(self, x0: float, x1: float) -> None:
+        if self._band is None:
+            self._band = pg.LinearRegionItem(
+                values=(x0, x1), orientation="vertical", movable=False, brush=(76, 114, 176, 70)
+            )
+            self._band.setZValue(-3)
+            self.addItem(self._band)
+        self._band.setRegion((x0, x1))
+
+    def mouseDragEvent(self, ev, axis=None):  # noqa: N802 (pyqtgraph API)
+        if axis is not None or ev.button() != Qt.MouseButton.LeftButton:
+            return super().mouseDragEvent(ev, axis)
+        if self.draw_mode:
+            return self._handle_draw(ev)
+        if self.zoom_mode:
+            return self._handle_zoom(ev)
+        return super().mouseDragEvent(ev, axis)
+
+    def _handle_draw(self, ev) -> None:
+        ev.accept()
+        if ev.isStart():
+            x0 = self.mapToView(ev.buttonDownPos()).x()
+            self.sig_draw_started.emit(x0)
+        x = self.mapToView(ev.pos()).x()
+        self.sig_draw_moved.emit(x)
+        if ev.isFinish():
+            x0 = self.mapToView(ev.buttonDownPos()).x()
+            self.sig_draw_finished.emit(x0, x)
+
+    def _handle_zoom(self, ev) -> None:
+        ev.accept()
+        if ev.isStart():
+            self._zoom_x0 = self.mapToView(ev.buttonDownPos()).x()
+            self.sig_zoom_started.emit(self._zoom_x0)
+        x = self.mapToView(ev.pos()).x()
+        self.sig_zoom_moved.emit(x)
+        self._band_update(self._zoom_x0, x)
+        if ev.isFinish():
+            self._band_remove()
+            if (ev.screenPos() - ev.buttonDownScreenPos()).manhattanLength() < CLICK_PX:
+                self.sig_zoom_click.emit(x)
+            else:
+                lo, hi = sorted((self._zoom_x0, x))
+                if hi > lo:
+                    self.sig_zoom_selected.emit(lo, hi)
+
+
+class WheelToScrollFilter(QObject):
+    """Intercepts wheel events over a panel and scrolls the plot stack.
+
+    Installed on each panel widget; converts the wheel angle into vertical
+    scrolling of the stack's :class:`QScrollArea` (~0.7 px per degree).
+    """
+
+    def __init__(self, scrollbar: QScrollBar, parent: QObject | None = None) -> None:
+        super().__init__(parent)
+        self._bar = scrollbar
+
+    def eventFilter(self, obj: QObject, event: QEvent) -> bool:  # noqa: N802 (Qt API)
+        if isinstance(event, QWheelEvent):
+            delta = event.angleDelta().y()
+            if delta:
+                self._bar.setValue(self._bar.value() - int(delta * 0.7))
+            return True  # never let pyqtgraph see the wheel
+        return False

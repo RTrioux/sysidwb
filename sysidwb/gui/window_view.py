@@ -1,8 +1,12 @@
 """Interactive window regions drawn on every plot panel.
 
-- one :class:`WindowRegion` (LinearRegionItem) per window per panel,
-  draggable with edge handles (merge-on-overlap handled by the model),
-- click a region to select the window, ``Del`` removes the selection,
+Interaction model (as requested):
+
+- dragging **inside** a window does *not* move it: the event falls through
+  to the view box so the signals pan as usual;
+- dragging **near an edge** (cursor becomes <->) resizes that edge only,
+  live, committed on release (overlaps merge then);
+- clicking a region selects the window; ``Del`` removes the selection;
 - draw mode: drag on an empty plot area to create a window (rubber region).
 """
 
@@ -11,8 +15,9 @@ from __future__ import annotations
 import pyqtgraph as pg
 from PyQt6.QtCore import QObject, Qt, pyqtSignal
 
+from sysidwb.gui.interactions import EDGE_PX
 from sysidwb.gui.plot_stack import PlotStack
-from sysidwb.gui.theme import highlight_pen_color, is_dark
+from sysidwb.gui.theme import highlight_pen_color
 from sysidwb.gui.window_manager import GWindow, WindowsModel
 
 PEN = "#4c6ef5"
@@ -22,24 +27,94 @@ BRUSH_SEL = (255, 212, 59, 45)
 
 
 class WindowRegion(pg.LinearRegionItem):
-    """A window rectangle on one panel; emits clicks with its window id."""
+    """A time window on one panel: edge-resizable, interior pans, click selects."""
 
     sig_clicked = pyqtSignal(int)
+    sig_edge_changed = pyqtSignal(int, float, float)  # wid, start, end (live)
 
     def __init__(self, wid: int, start: float, end: float) -> None:
-        super().__init__(values=(start, end), orientation="vertical", movable=True)
+        super().__init__(
+            values=(start, end), orientation="vertical", movable=False, brush=pg.mkBrush(*BRUSH)
+        )
         self.wid = wid
         self.setZValue(-5)
+        self._edge: int | None = None
         self.set_selected(False)
 
+    # ------------------------------------------------------------- styling
     def set_selected(self, selected: bool) -> None:
-        """Highlight styling for selection (border lines + fill)."""
+        """Highlight styling for selection (edge lines + fill)."""
         color = highlight_pen_color() if selected else PEN
         self.setBrush(pg.mkBrush(*BRUSH_SEL) if selected else pg.mkBrush(*BRUSH))
         self.setHoverBrush(pg.mkBrush(*BRUSH))
         for line in self.lines:
             line.setPen(pg.mkPen(color, width=2 if selected else 1))
             line.setHoverPen(pg.mkPen(HOVER, width=2))
+
+    # ------------------------------------------------------ edge management
+    def _px(self, dx_data: float) -> float:
+        """Convert a data-coordinate distance to screen pixels."""
+        vb = self.getViewBox()
+        if vb is None:
+            return 1e9
+        rect = vb.viewRect()
+        if rect.width() <= 0:
+            return 1e9
+        return abs(dx_data) * vb.width() / rect.width()
+
+    def edge_at(self, x: float) -> int | None:
+        """Index of the edge within grab distance of ``x`` (None = interior)."""
+        start, end = self.getRegion()
+        if self._px(x - start) <= EDGE_PX:
+            return 0
+        if self._px(x - end) <= EDGE_PX:
+            return 1
+        return None
+
+    # ------------------------------------------------------------ interaction
+    def mouseDragEvent(self, ev):  # noqa: N802 (pyqtgraph API)
+        if ev.button() != Qt.MouseButton.LeftButton:
+            return super().mouseDragEvent(ev)
+        if ev.isStart():
+            x0 = ev.buttonDownPos().x()
+            self._edge = self.edge_at(x0)
+        if self._edge is None:
+            return  # interior: do not accept -> view box pans the signals
+        ev.accept()
+        x = ev.pos().x()
+        start, end = self.getRegion()
+        if self._edge == 0:
+            bounds = (min(x, end), end)
+        else:
+            bounds = (start, max(x, start))
+        self.blockSignals(True)
+        self.setRegion(bounds)
+        self.blockSignals(False)
+        if ev.isFinish():
+            self.sig_edge_changed.emit(self.wid, *self.getRegion())
+            self._edge = None
+
+    def hoverEvent(self, ev):  # noqa: N802 (pyqtgraph API)
+        """Show the <-> cursor only near the edges; nothing inside otherwise."""
+        if ev.isExit():
+            self._apply_cursor(None)
+            return
+        edge = self.edge_at(ev.pos().x())
+        self._apply_cursor(Qt.CursorShape.SizeHorCursor if edge is not None else None)
+        # hover brush styling handled by pyqtgraph
+        super().hoverEvent(ev)
+
+    def _apply_cursor(self, cursor) -> None:
+        """Set the viewport cursor, restoring the active mode cursor when None."""
+        vb = self.getViewBox()
+        widget = vb.getViewWidget() if vb is not None else None
+        if widget is None:
+            return
+        view = widget.viewport()
+        effective = cursor or (vb.cursor_mode if vb is not None else None)
+        view.unsetCursor()
+        if effective is not None:
+            view.setCursor(effective)
 
     def mouseClickEvent(self, ev):  # noqa: N802 (pyqtgraph API)
         if ev.button() == Qt.MouseButton.LeftButton:
@@ -95,7 +170,7 @@ class WindowOverlay(QObject):
         while len(copies) < len(self._stack.panels):
             panel = self._stack.panels[len(copies)]
             region = WindowRegion(wid, w.start, w.end)
-            region.sigRegionChangeFinished.connect(lambda r=region: self._on_region_moved(r))
+            region.sig_edge_changed.connect(self._on_region_moved)
             region.sig_clicked.connect(self._model.select)
             panel.item.addItem(region)
             copies.append(region)
@@ -106,11 +181,10 @@ class WindowOverlay(QObject):
                 if region in panel.item.items:
                     panel.item.removeItem(region)
 
-    def _on_region_moved(self, region: WindowRegion) -> None:
+    def _on_region_moved(self, wid: int, start: float, end: float) -> None:
         if self._updating:
             return
-        start, end = region.getRegion()
-        self._model.edit(region.wid, start, end)
+        self._model.edit(wid, start, end)
 
     def _on_selection(self, window: GWindow | None) -> None:
         selected_id = window.id if window else None
@@ -147,8 +221,3 @@ class WindowOverlay(QObject):
             self._model.remove(self._model.selected().id)
             return True
         return False
-
-
-def region_color_hint() -> str:  # pragma: no cover - cosmetic helper
-    """Window region color, adjusted for theme."""
-    return PEN if is_dark() else "#3b5bdb"

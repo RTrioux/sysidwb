@@ -30,17 +30,27 @@ pandas-HDF5 import).
    (temperature → output, power → input, forecast/outdoor → disturbance) and can be
    changed in the *Signals & roles* dock.
 2. Series are drawn as **zero-order-hold stairs** (no interpolation), one panel each,
-   horizontally synchronized: pan/zoom any panel, all follow.
-3. **View → Draw windows** then drag on a plot to create time windows (regions with
-   handles on every panel). Overlapping/touching windows **merge automatically**;
-   with no window, the whole loaded range is used. `Del` removes the selected window;
-   edits are undoable (`Ctrl+Z`/`Ctrl+Y`).
-4. **Identification → Run identification** (`F5`): the windows are cut and resampled
+   horizontally synchronized. **The mouse wheel scrolls the stack vertically**
+   (never zooms). Panning is left-drag on any plot.
+3. **X zoom** is explicit, MATLAB-style, from the toolbar / View menu:
+   - *Zoom in X* (toggle, `Ctrl++`): the cursor becomes ↔ — **drag a range** to
+     rubber-band the zoom, or **single-click** to zoom 2× around the click;
+   - *Zoom out X* (`Ctrl+-`): zooms out 2× around the view center;
+   - *Reset zoom* (`Ctrl+0`).
+4. **Time windows**: toggle *Draw windows* (`Ctrl+D`) and drag on a plot to create a
+   window. A window is **edited only by its edges**: near an edge the cursor becomes
+   ↔ and dragging resizes that boundary live; dragging **inside** a window pans the
+   signals as usual (it never moves the window). Click a window to select it
+   (highlighted on every panel), `Del` removes it; overlapping/touching windows
+   merge automatically; edits are undoable (`Ctrl+Z`/`Ctrl+Y`). With no window,
+   the whole loaded range is used.
+5. **Identification → Run identification** (`F5`): the windows are cut and resampled
    (ZOH) on a uniform grid, the model is fitted by output-error minimization in a
-   worker thread, and the simulated output is overlaid (dashed) on each output panel,
-   initialized at each window's start. The report dock shows parameters with physical
-   units and per-window/global RMSE and bias.
-5. **File → Save/Open session** (`Ctrl+S`/`Ctrl+O`): lossless JSON round-trip of
+   worker thread, and the simulated output is overlaid — dashed, in a fixed amber
+   color distinct from any data series — initialized at each window's start. The
+   report dock shows parameters with physical units and per-window/global RMSE
+   and bias.
+6. **File → Save/Open session** (`Ctrl+S`/`Ctrl+O`): lossless JSON round-trip of
    data (reference or embedded), roles, panels, windows, settings and the identified
    model. **Identification → Export chunks** writes the pre-processed windows.
 

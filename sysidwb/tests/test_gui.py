@@ -1,6 +1,7 @@
 """Offscreen GUI tests: docked widgets, window model/overlay, ZOH stairs."""
 
 import numpy as np
+import pytest
 
 from sysidwb.core.series import Role, TimeSeries
 from sysidwb.gui.format import human_duration
@@ -78,6 +79,13 @@ def test_overlay_regions_follow_windows(qt_app):
     assert len(win.overlay._regions) == 1
     copies = next(iter(win.overlay._regions.values()))
     assert len(copies) == len(win.stack.panels)  # one per panel
+    # regions are edge-resizable only: interior drags must pan the signals
+    region = copies[0]
+    assert region.movable is False
+    start, end = region.getRegion()
+    assert region.edge_at((start + end) / 2) is None  # interior
+    assert region.edge_at(start) == 0  # left edge
+    assert region.edge_at(end) == 1  # right edge
     # a new panel gets its region copy via panels_changed
     win._add_panel()
     assert len(win.overlay._regions[win.model.windows()[0].id]) == len(win.stack.panels)
@@ -85,6 +93,75 @@ def test_overlay_regions_follow_windows(qt_app):
     win.model.select(win.model.windows()[0].id)
     win._remove_selected()
     assert win.model.windows() == []
+
+
+def test_wheel_scrolls_the_stack(qt_app):
+    """The mouse wheel scrolls the panel stack, never zooms the plots."""
+    from PyQt6.QtCore import QPoint, QPointF, Qt
+    from PyQt6.QtGui import QWheelEvent
+    from PyQt6.QtWidgets import QScrollBar
+
+    from sysidwb.gui.interactions import WheelToScrollFilter
+
+    bar = QScrollBar()
+    bar.setRange(0, 1000)
+    bar.setValue(300)
+    filt = WheelToScrollFilter(bar)
+    event = QWheelEvent(
+        QPointF(10, 10), QPointF(100, 100), QPoint(0, -120), QPoint(0, -120),
+        Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+        Qt.ScrollPhase.NoScrollPhase, False,
+    )
+    assert filt.eventFilter(None, event) is True  # consumed, pyqtgraph never sees it
+    assert bar.value() == 300 + 84  # scrolled down ~84 px per notch
+    event_up = QWheelEvent(
+        QPointF(10, 10), QPointF(100, 100), QPoint(0, 120), QPoint(0, 120),
+        Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier,
+        Qt.ScrollPhase.NoScrollPhase, False,
+    )
+    assert filt.eventFilter(None, event_up) is True
+    assert bar.value() == 300
+
+
+def test_zoom_math_and_mode_exclusivity(qt_app):
+    """Zoom buttons change the shared X range; draw/zoom modes are exclusive."""
+    win = _make_window(qt_app)
+    win.apply_import(_mini_import())
+    win._reset_zoom()
+    (start, end) = win.stack.panels[0].item.getViewBox().viewRange()[0]
+    # zoom out 2x around center
+    win.stack.zoom_out(2.0)
+    (start2, end2) = win.stack.panels[0].item.getViewBox().viewRange()[0]
+    assert (end2 - start2) == pytest.approx(2 * (end - start), rel=0.05)
+    # zoom around a quarter-point keeps its relative position
+    quarter = start2 + 0.25 * (end2 - start2)
+    win.stack.zoom_around(quarter, 0.5)
+    (start3, end3) = win.stack.panels[0].item.getViewBox().viewRange()[0]
+    assert (quarter - start3) / (end3 - start3) == pytest.approx(0.25, abs=0.02)
+    # toolbar modes are mutually exclusive
+    assert win.act["draw"].isChecked() is False and win.act["zoom_in"].isChecked() is False
+    win.act["draw"].setChecked(True)
+    assert win.stack.panels[0].viewbox.draw_mode is True
+    win.act["zoom_in"].setChecked(True)
+    assert win.act["draw"].isChecked() is False  # exclusive group
+    assert win.stack.panels[0].viewbox.draw_mode is False
+    assert win.stack.panels[0].viewbox.zoom_mode is True
+    # new panels inherit the active mode
+    win._add_panel()
+    assert win.stack.panels[-1].viewbox.zoom_mode is True
+
+
+def test_overlay_color_is_distinct(qt_app):
+    """Model overlays use a fixed color, never the signal color."""
+    from sysidwb.gui.theme import MODEL_COLOR
+
+    win = _make_window(qt_app)
+    win.apply_import(_mini_import())
+    t = win.series[0].t
+    assert win.stack.overlay("temp", t, 18 + 0.1 * np.arange(t.size))
+    curve = win.stack.panels[0].curves["__overlay__temp"]
+    assert curve.opts["pen"].color().name() == MODEL_COLOR
+    assert curve.opts["pen"].color().name() != win.stack.panels[0].color_of("temp")
 
 
 def test_zoh_stairs_display(qt_app):

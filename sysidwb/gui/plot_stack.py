@@ -3,7 +3,9 @@
 - one panel = one plot; a series can be added to any panel (own color),
 - X zoom/pan is shared across panels (``setXLink``), Y is free per panel,
 - raw series are drawn as **ZOH stairs** (no interpolation on screen),
-- ``DrawViewBox`` lets the user drag new time windows when draw mode is on.
+- the wheel scrolls the stack vertically; X zoom happens via the toolbar
+  buttons (MATLAB-style rubber band / factor zoom), never via the wheel,
+- overlays (identified model output) use a fixed, distinct color.
 """
 
 from __future__ import annotations
@@ -14,65 +16,22 @@ from PyQt6.QtCore import Qt, pyqtSignal
 from PyQt6.QtWidgets import QScrollArea, QVBoxLayout, QWidget
 
 from sysidwb.core.series import TimeSeries
-from sysidwb.gui.format import safe_zone
-from sysidwb.gui.theme import badge_html
+from sysidwb.gui.interactions import DrawViewBox, TimeAxisItem, WheelToScrollFilter
+from sysidwb.gui.theme import MODEL_COLOR, badge_html
 
 PANEL_MIN_HEIGHT = 150
-
-
-class TimeAxisItem(pg.AxisItem):
-    """Time axis formatting (tz-aware, adapts precision to zoom)."""
-
-    def __init__(self, tz: str = "UTC", **kwargs) -> None:
-        super().__init__(**kwargs)
-        self.tz = tz
-
-    def tickStrings(self, values, scale, spacing):  # noqa: N802 (pyqtgraph API)
-        zone = safe_zone(self.tz)
-        if spacing >= 180 * 86400:
-            fmt = "%Y-%m"
-        elif spacing >= 3 * 86400:
-            fmt = "%d %b"
-        elif spacing >= 600:
-            fmt = "%d %b %H:%M"
-        else:
-            fmt = "%H:%M"
-        import datetime as dt
-
-        return [dt.datetime.fromtimestamp(v, zone).strftime(fmt) for v in values]
-
-
-class DrawViewBox(pg.ViewBox):
-    """ViewBox that emits drag events so the user can draw time windows."""
-
-    draw_mode = False
-    sig_draw_started = pyqtSignal(float)
-    sig_draw_moved = pyqtSignal(float)
-    sig_draw_finished = pyqtSignal(float, float)
-
-    def mouseDragEvent(self, ev, axis=None):  # noqa: N802 (pyqtgraph API)
-        if self.draw_mode and axis is None and ev.button() == Qt.MouseButton.LeftButton:
-            ev.accept()
-            if ev.isStart():
-                self._x0 = self.mapToView(ev.buttonDownPos()).x()
-                self.sig_draw_started.emit(self._x0)
-            x = self.mapToView(ev.pos()).x()
-            self.sig_draw_moved.emit(x)
-            if ev.isFinish():
-                self.sig_draw_finished.emit(self._x0, x)
-            return
-        super().mouseDragEvent(ev, axis)
-
 
 class Panel:
     """One pyqtgraph plot hosting one or more series."""
 
-    def __init__(self, tz: str) -> None:
+    def __init__(self, tz: str, wheel_filter: WheelToScrollFilter) -> None:
         self.viewbox = DrawViewBox()
         self.widget = pg.PlotWidget(
             viewBox=self.viewbox, axisItems={"bottom": TimeAxisItem(tz, orientation="bottom")}
         )
         self.widget.setMinimumHeight(PANEL_MIN_HEIGHT)
+        # wheel events reach the viewport child first: intercept there
+        self.widget.viewport().installEventFilter(wheel_filter)  # wheel = scroll the stack
         self.item = self.widget.getPlotItem()
         self.item.showGrid(x=True, y=True, alpha=0.2)
         self.item.addLegend(offset=(4, 4))
@@ -83,15 +42,11 @@ class Panel:
         """Draw the series as ZOH stairs with downsampling for fluid zoom."""
         if series.name in self.curves:
             self.remove_series(series.name)
-        color = pg.intColor(len(self.curves), hues=9, values=6)
-        hexcolor = color.name()
+        hexcolor = pg.intColor(len(self.curves), hues=9, values=6).name()
         x, y = series.stairs()
         curve = self.item.plot(
-            x,
-            y,
-            pen=pg.mkPen(hexcolor, width=1),
-            name=badge_html(series.name, series.role),
-            connect="finite",
+            x, y, pen=pg.mkPen(hexcolor, width=1),
+            name=badge_html(series.name, series.role), connect="finite",
         )
         curve.setDownsampling(auto=True, method="peak")
         curve.setClipToView(True)
@@ -107,10 +62,13 @@ class Panel:
         """Pen color of the curve for ``name`` (None if not plotted here)."""
         return self._colors.get(name)
 
-    def clear(self) -> None:
-        for name in list(self.curves):
-            self.remove_series(name)
-
+    def set_cursor(self, cursor: Qt.CursorShape | None) -> None:
+        """Set the panel cursor (zoom/draw mode feedback) or restore default."""
+        self.viewbox.cursor_mode = cursor
+        view = self.widget.viewport()
+        view.unsetCursor()
+        if cursor is not None:
+            view.setCursor(cursor)
 
 class PlotStack(QWidget):
     """Scrollable vertical stack of panels sharing the X (time) axis."""
@@ -119,34 +77,55 @@ class PlotStack(QWidget):
     sig_draw_started = pyqtSignal(float)
     sig_draw_moved = pyqtSignal(float)
     sig_draw_finished = pyqtSignal(float, float)
+    sig_zoom_selected = pyqtSignal(float, float)
+    sig_zoom_click = pyqtSignal(float)
 
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.panels: list[Panel] = []
+        self._draw_mode = False
+        self._zoom_mode = False
         self._container = QWidget()
         self._layout = QVBoxLayout(self._container)
         self._layout.setContentsMargins(0, 0, 0, 0)
         self._layout.setSpacing(2)
-        scroll = QScrollArea()
-        scroll.setWidget(self._container)
-        scroll.setWidgetResizable(True)
+        self._scroll = QScrollArea()
+        self._scroll.setWidget(self._container)
+        self._scroll.setWidgetResizable(True)
+        self._wheel_filter = WheelToScrollFilter(self._scroll.verticalScrollBar(), self)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        outer.addWidget(scroll)
+        outer.addWidget(self._scroll)
+        # toolbar interactions: zoom-in drag/click handled inside the stack
+        self.sig_zoom_selected.connect(self.zoom_to_range)
+        self.sig_zoom_click.connect(lambda x: self.zoom_around(x, 0.5))
 
     # ------------------------------------------------------------------ panels
     def add_panel(self, tz: str = "UTC") -> Panel:
         """Append a new panel linked to the shared X axis."""
-        panel = Panel(tz)
+        panel = Panel(tz, self._wheel_filter)
         if self.panels:
             panel.item.setXLink(self.panels[0].item)
         self.panels.append(panel)
         self._layout.addWidget(panel.widget)
-        panel.viewbox.sig_draw_started.connect(self.sig_draw_started)
-        panel.viewbox.sig_draw_moved.connect(self.sig_draw_moved)
-        panel.viewbox.sig_draw_finished.connect(self.sig_draw_finished)
+        vb = panel.viewbox
+        vb.sig_draw_started.connect(self.sig_draw_started)
+        vb.sig_draw_moved.connect(self.sig_draw_moved)
+        vb.sig_draw_finished.connect(self.sig_draw_finished)
+        vb.sig_zoom_selected.connect(self.sig_zoom_selected)
+        vb.sig_zoom_click.connect(self.sig_zoom_click)
+        self._apply_modes(panel)
         self.panels_changed.emit()
         return panel
+
+    def _apply_modes(self, panel: Panel) -> None:
+        """Propagate the active draw/zoom mode to one panel."""
+        panel.viewbox.draw_mode = self._draw_mode
+        panel.viewbox.zoom_mode = self._zoom_mode
+        if self._draw_mode:
+            panel.set_cursor(Qt.CursorShape.CrossCursor)
+        elif self._zoom_mode:
+            panel.set_cursor(Qt.CursorShape.SizeHorCursor)
 
     def remove_all_panels(self) -> None:
         for panel in self.panels:
@@ -154,7 +133,6 @@ class PlotStack(QWidget):
         self.panels.clear()
 
     def panel_index(self, name: str) -> int | None:
-        """Index of the panel where ``name`` is plotted, else None."""
         for i, panel in enumerate(self.panels):
             if name in panel.curves:
                 return i
@@ -181,7 +159,6 @@ class PlotStack(QWidget):
             panel.remove_series(name)
 
     def rename_series(self, series: TimeSeries) -> None:
-        """Redraw a series in place (e.g. after a role badge change)."""
         idx = self.panel_index(series.name)
         if idx is not None:
             self.panels[idx].add_series(series)
@@ -197,33 +174,66 @@ class PlotStack(QWidget):
             panel.item.enableAutoRange(axis="y", enable=True)
 
     def set_x_range(self, start: float, end: float) -> None:
-        """Zoom all panels to [start, end] (used by the window list)."""
-        if self.panels:
+        """Zoom all panels to [start, end]."""
+        if self.panels and end > start:
             self.panels[0].item.setXRange(start, end, padding=0.02)
 
+    def zoom_to_range(self, start: float, end: float) -> None:
+        """Rubber-band zoom result: fit exactly on [start, end]."""
+        self.set_x_range(start, end)
+
+    def zoom_around(self, x: float, factor: float) -> None:
+        """Zoom in (factor < 1) or out (factor > 1) keeping abscissa ``x`` fixed.
+
+        ``x`` keeps its relative position in the view; the visible span is
+        multiplied by ``factor`` (0.5 = zoom in 2x, 2.0 = zoom out 2x).
+        """
+        if not self.panels or not 0 < factor:
+            return
+        (start, end) = self.panels[0].item.getViewBox().viewRange()[0]
+        span = max(end - start, 1e-9)
+        p = min(max((x - start) / span, 0.0), 1.0)
+        new_span = span * factor
+        left = x - p * new_span
+        self.set_x_range(left, left + new_span)
+
+    def zoom_out(self, factor: float = 2.0) -> None:
+        """Zoom out around the middle of the current view."""
+        if self.panels:
+            (start, end) = self.panels[0].item.getViewBox().viewRange()[0]
+            self.zoom_around((start + end) / 2, factor)
+
     def set_timezone(self, tz: str) -> None:
-        """Update axis formatting on all panels."""
         for panel in self.panels:
             axis = panel.item.getAxis("bottom")
             if isinstance(axis, TimeAxisItem):
                 axis.tz = tz
 
+    # ------------------------------------------------------------------- modes
     def set_draw_mode(self, active: bool) -> None:
-        """Enable/disable drag-to-draw on every panel."""
+        """Drag on the plots = create time windows."""
+        self._draw_mode = active
         for panel in self.panels:
             panel.viewbox.draw_mode = active
+            panel.set_cursor(Qt.CursorShape.CrossCursor if active else None)
+
+    def set_zoom_mode(self, active: bool) -> None:
+        """Drag on the plots = rubber-band zoom; click = zoom 2x in."""
+        self._zoom_mode = active
+        for panel in self.panels:
+            panel.viewbox.zoom_mode = active
+            panel.set_cursor(Qt.CursorShape.SizeHorCursor if active else None)
 
     # --------------------------------------------------------------- overlays
     def overlay(self, name: str, t: np.ndarray, y: np.ndarray) -> bool:
-        """Overlay the model simulation (dashed) on the panel of ``name``."""
+        """Overlay the model simulation (dashed, fixed model color)."""
         idx = self.panel_index(name)
         if idx is None:
             return False
         panel = self.panels[idx]
-        color = panel.color_of(name) or "#e8590c"
-        pen = pg.mkPen(color, width=2, style=Qt.PenStyle.DashLine)
         self.clear_overlay(name)
-        label = f"<span style='color:{color}'>&#9881; {name} (model)</span>"
+        pen = pg.mkPen(MODEL_COLOR, width=2, style=Qt.PenStyle.DashLine)
+        label = f"<span style='color:{MODEL_COLOR}'>&#9881; {name} (model)</span>"
         curve = panel.item.plot(
             np.asarray(t), np.asarray(y), pen=pen, name=label, connect="finite"
         )
