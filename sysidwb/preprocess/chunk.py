@@ -76,8 +76,16 @@ class Chunk:
         )
 
     def d_matrix(self) -> np.ndarray:
-        """Disturbances as ``(n, nd)`` array, columns in ``self.disturbs`` order."""
-        return np.column_stack([self.d[k] for k in self.disturbs])
+        """Disturbances as ``(n, nd)`` array, columns in ``self.disturbs`` order.
+
+        Shape ``(n, 0)`` when no disturbance is assigned (the RC model then
+        fits an *adiabatic* network without an outdoor term).
+        """
+        return (
+            np.column_stack([self.d[k] for k in self.disturbs])
+            if self.disturbs
+            else np.empty((self.n, 0))
+        )
 
     # ------------------------------------------------------------------ export
     def _times(self, tz: str) -> list[str]:

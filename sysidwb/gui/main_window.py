@@ -201,6 +201,12 @@ class MainWindow(QMainWindow):
         paths = export_chunks(build.chunks, directory, fmt, self.pre.timezone)
         self.status(f"exported {len(paths)} chunk(s) to {directory}")
 
+    def _export_model(self) -> None:
+        """File → Export identified model (JSON or standalone Python loader)."""
+        from sysidwb.gui.model_export import export_model_dialog
+
+        export_model_dialog(self)
+
     # ------------------------------------------------------------------ settings
     def _edit_settings(self) -> None:
         dlg = SettingsDialog(self.pre, self.ident, self.model.windows(), self)
@@ -230,6 +236,7 @@ class MainWindow(QMainWindow):
         prefs_mod.save(prefs)
         apply_theme(QApplication.instance(), prefs.theme == "dark")
         self.act["theme"].setChecked(prefs.theme == "dark")
+        self.series_dock.refresh_role_colors()
         self.stack.refresh_style()
         self.overlay.sync_windows(self.model.windows())  # restyle regions
         self.status(f"preferences saved to {prefs_mod.save(prefs)}")
@@ -241,6 +248,7 @@ class MainWindow(QMainWindow):
 
         apply_theme(QApplication.instance(), dark)
         self.window_dock.refresh(self.model.windows())
+        self.series_dock.refresh_role_colors()
         prefs = prefs_mod.current()
         prefs.theme = "dark" if dark else "light"
         prefs_mod.set_current(prefs)

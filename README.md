@@ -65,6 +65,10 @@ pandas-HDF5 import).
    simulated output is overlaid **for every window** (dashed amber segments) each
    initialized at its window's start. The report dock shows parameters with
    physical units and per-window/global RMSE and bias.
+   **File → Export identified model** (`Ctrl+E`) writes the fitted model as a
+   self-describing JSON (structure, parameters with units, settings, windows)
+   or as a **standalone Python loader script** that rebuilds the callable model
+   without the GUI (`model.simulate(x0, u, d, t)`).
 6. **Settings → Preferences**: theme (dark/light), curve line width, window
    edge width, model-overlay color, window color and the curve color cycle —
    persisted to the user config file (`~/.config/sysidwb/preferences.json`),
@@ -84,7 +88,7 @@ pandas-HDF5 import).
 | import | JSON | `pandas.to_json(orient="table")` |
 | export | chunks | one CSV/HDF5 per window, wide format, ZOH grid + `chunks_manifest.json` |
 | export | session | `.json` (+ optional `.h5` embedded data) |
-| export | model | parameters JSON with units/descriptions |
+| export | model | JSON (structure, params+units, settings, windows) or standalone Python loader |
 
 ## Architecture — three pipelines
 
@@ -121,8 +125,14 @@ C_i dT_i/dt = Σ_j H_ij (T_j − T_i) + U_i (T_out − T_i) + Σ_k η_k P_k(zone
 - `eta_inputk` — effective fraction of heater power [–]
 - `T_out` = first **disturbance** signal (e.g. outdoor temperature)
 
+A **disturbance is optional**: with none assigned, the `U_i (T_out − T_i)`
+term is dropped and the zones are fitted as *adiabatic* (envelope losses
+ignored) — handy to test how far a heater-only model explains the data; the
+report warns about it.
+
 The linear system with ZOH inputs is discretized **exactly** per window
-(`F = expm(A·dt)`, `G = A⁻¹(F−I)B`) and simulated from the measured state at each
+(block matrix exponential, robust even for the singular adiabatic `A`) and
+simulated from the measured state at each
 window's first sample. Parameters have physical bounds and the fit is seeded and
 deterministic.
 

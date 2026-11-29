@@ -27,8 +27,9 @@ class RunController:
             return "Import data first."
         if not [s for s in self.win.series if s.role is Role.OUTPUT]:
             return "Assign at least one output (y) series."
-        if not any(s.role is Role.DISTURBANCE for s in self.win.series):
-            return "The RC model needs a disturbance (e.g. outdoor temperature)."
+        used = [s.role for s in self.win.series if s.role is not Role.UNUSED]
+        if not any(r in (Role.INPUT, Role.DISTURBANCE) for r in used):
+            return "Assign at least one input (u) or disturbance (d) series."
         if not self.win.model.effective():
             return "No usable time window."
         return None

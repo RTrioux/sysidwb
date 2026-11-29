@@ -93,3 +93,58 @@ def test_fitted_curve_tracks_data(rc_data):
     y_meas = chunks[0].y_matrix()
     y_sim = result.sims[chunks[0].index]
     assert np.sqrt(np.mean((y_sim - y_meas) ** 2)) < 0.5
+
+
+def test_adiabatic_fit_without_disturbance():
+    """nd=0 (no outdoor series): adiabatic zones, recover C from power only.
+
+    The exact test system is ``C dT/dt = eta P`` with eta fixed at 1
+    (resistive heater), simulated on the same 5-min grid as the chunks.
+    """
+    from sysidwb.core.series import Role, TimeSeries
+    from sysidwb.identify.greybox_fit import identify_greybox_rc, structure_from_chunks
+    from sysidwb.tests.conftest import EPOCH
+
+    C, dt, n = 5.0e6, 300.0, 300
+    t = EPOCH + dt * np.arange(n)
+    hours = (t - EPOCH) % 86400 / 3600.0
+    power = np.where((hours >= 5) & (hours < 9), 1000.0, 0.0)
+    temp = np.empty(n)
+    temp[0] = 19.0
+    for k in range(n - 1):  # exact Euler on the fit grid (A = 0 here)
+        temp[k + 1] = temp[k] + dt / C * power[k]
+
+    series = [
+        TimeSeries("temp", t, temp, "°C", Role.OUTPUT),
+        TimeSeries("power", t, power, "W", Role.INPUT),
+    ]
+    chunks = build_chunks(
+        series, [TimeWindow(t[0], t[-1])], PreprocessSettings(timestep_s=dt)
+    ).chunks
+    assert chunks[0].d_matrix().shape == (chunks[0].n, 0)
+
+    structure = structure_from_chunks(chunks)
+    assert structure.nd == 0
+    assert structure.outdoor_index == -1
+
+    settings = IdentifySettings(seed=5, greybox=GreyBoxSettings(n_starts=2, max_nfev=120))
+    result = identify_greybox_rc(chunks, settings)
+    got = {k: p.value for k, p in result.params.items()}
+    assert set(got) == {"C_zone0", "eta_input0"}  # no U params when adiabatic
+    assert got["C_zone0"] == pytest.approx(C, rel=0.15)
+    assert any("adiabatic" in w for w in result.warnings)
+    assert result.metrics.global_rmse < 0.05
+
+
+def test_structure_rejects_no_driver_and_bad_outdoor_index():
+    from sysidwb.identify.greybox_fit import structure_from_chunks
+
+    # no input and no disturbance -> nothing can drive the zones
+    class _Bare:
+        outputs, inputs, disturbs, index = ["y"], [], [], 0
+
+    with pytest.raises(IdentError):
+        structure_from_chunks([_Bare()])
+    # outdoor_index must fall inside the disturbance list when nd > 0
+    with pytest.raises(IdentError):
+        RCStructure(nz=1, nu=1, nd=1, outdoor_index=3)

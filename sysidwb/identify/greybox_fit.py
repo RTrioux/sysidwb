@@ -26,7 +26,12 @@ def _select(chunks: list, settings: IdentifySettings) -> list:
 
 
 def structure_from_chunks(chunks: list) -> RCStructure:
-    """Infer the RC structure (zones/inputs/disturbances) from chunks."""
+    """Infer the RC structure (zones/inputs/disturbances) from chunks.
+
+    Disturbances are optional: with none assigned the zones are *adiabatic*
+    (no envelope-to-outdoor term) — useful to test how far a heater-only
+    model explains the data, at the cost of ignoring real heat losses.
+    """
     if not chunks:
         raise IdentError("no chunk to identify on")
     first = chunks[0]
@@ -36,12 +41,13 @@ def structure_from_chunks(chunks: list) -> RCStructure:
                 "all windows must expose the same signals with the same roles "
                 f"(window {c.index} differs from window {first.index})"
             )
-    if not first.disturbs:
+    if not first.inputs and not first.disturbs:
         raise IdentError(
-            "the RC model needs at least one disturbance (outdoor temperature)"
+            "assign at least one input (u) or one disturbance (d) series"
         )
     return RCStructure(
-        nz=len(first.outputs), nu=len(first.inputs), nd=len(first.disturbs), outdoor_index=0
+        nz=len(first.outputs), nu=len(first.inputs), nd=len(first.disturbs),
+        outdoor_index=0,
     )
 
 
@@ -105,4 +111,9 @@ def identify_greybox_rc(
     )
     n_used = len(selected)
     result.warnings.append(f"fitted on {n_used} window(s), {len(free)} free parameter(s)")
+    if structure.nd == 0:
+        result.warnings.append(
+            "no disturbance assigned — zones are fitted as adiabatic "
+            "(envelope heat losses are ignored)"
+        )
     return result

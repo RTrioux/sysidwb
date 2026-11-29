@@ -6,6 +6,8 @@ Structure (one zone per *output* signal):
 
 with ``P_k`` the input power feeding ``zone(input_zones[k])`` and ``T_out``
 the disturbance ``d[:, outdoor_index]`` (extra disturbances are ignored).
+Without a disturbance (``nd == 0``) the ``U_i (T_out - T_i)`` term is dropped:
+zones are modelled as *adiabatic* to the outdoor.
 The state is the vector of zone temperatures; outputs are the states.
 
 Because the system is linear and u/d are held constant between grid points,
@@ -21,7 +23,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.linalg import expm, solve
+from scipy.linalg import expm
 from scipy.signal import StateSpace, dlsim
 
 from sysidwb.identify.base import ParamInfo, ParamSpec
@@ -35,11 +37,16 @@ class IdentError(Exception):
 
 @dataclass(frozen=True)
 class RCStructure:
-    """Dimensionality and wiring of the RC network."""
+    """Dimensionality and wiring of the RC network.
+
+    ``nd == 0`` is allowed: the zones are then *adiabatic* to the outdoor
+    (no ``U`` parameter, no outdoor input) — a deliberate simplification
+    for datasets without a measured ambient temperature.
+    """
 
     nz: int  # zones = outputs
     nu: int  # inputs
-    nd: int  # disturbances
+    nd: int  # disturbances (0 = adiabatic zones, outdoor ignored)
     input_zones: tuple[int, ...] = ()  # input k -> zone index (default: k % nz)
     outdoor_index: int = 0
 
@@ -51,6 +58,10 @@ class RCStructure:
             raise IdentError("input_zones must have one entry per input")
         if self.nz < 1:
             raise IdentError("need at least one output (zone)")
+        if self.nd and not 0 <= self.outdoor_index < self.nd:
+            raise IdentError("outdoor_index out of range")
+        if not self.nd:
+            self.__dict__["outdoor_index"] = -1
 
     def to_dict(self) -> dict:
         """Serializable structure (session/log)."""
@@ -83,6 +94,7 @@ def param_spec(st: RCStructure) -> list[ParamSpec]:
 
     - ``C_zonei``: effective thermal capacitance [J/K]
     - ``U_zonei``: conductance to outdoor (envelope + ventilation) [W/K]
+      — only present when a disturbance is assigned (``nd > 0``)
     - ``H_zonei_zonej``: inter-zone conductance [W/K] (i < j)
     - ``eta_inputk``: effective fraction of input power heating its zone [-]
     """
@@ -91,11 +103,14 @@ def param_spec(st: RCStructure) -> list[ParamSpec]:
         out.append(
             ParamSpec(f"C_{_pfx(i)}", 1e4, 1e9, "J/K", f"capacitance of zone {i}", log=True)
         )
-        out.append(
-            ParamSpec(
-                f"U_{_pfx(i)}", 1e-3, 2e3, "W/K", f"envelope+ventilation to outdoor, zone {i}"
+    if st.nd:
+        for i in range(st.nz):
+            out.append(
+                ParamSpec(
+                    f"U_{_pfx(i)}", 1e-3, 2e3, "W/K",
+                    f"envelope+ventilation to outdoor, zone {i}",
+                )
             )
-        )
     for i in range(st.nz):
         for j in range(i + 1, st.nz):
             out.append(ParamSpec(f"H_{_pfx(i)}_{_pfx(j)}", 1e-3, 2e3, "W/K", f"coupling {i}<->{j}"))
@@ -139,35 +154,51 @@ class RCModel:
 
     # ------------------------------------------------------------- dynamics
     def _continuous(self) -> tuple[np.ndarray, np.ndarray]:
-        """State-space ``(A, B)`` with state = zone temperatures."""
+        """State-space ``(A, B)`` with state = zone temperatures.
+
+        With ``nd == 0`` the zones are adiabatic: no ``U`` conductance, the
+        outdoor column of ``B`` is absent (``B`` is ``nz x nu``).
+        """
         st = self.structure
         nz = st.nz
         C = np.array([self._values[f"C_{_pfx(i)}"] for i in range(nz)])
-        U = np.array([self._values[f"U_{_pfx(i)}"] for i in range(nz)])
         A = np.zeros((nz, nz))
         for i in range(nz):
-            conduct = U[i]
+            conduct = 0.0
             for j in range(nz):
                 if i == j:
                     continue
                 h = self._values[f"H_{_pfx(min(i, j))}_{_pfx(max(i, j))}"]
                 A[i, j] = h / C[i]
                 conduct += h
+            if st.nd:
+                conduct += self._values[f"U_{_pfx(i)}"]
             A[i, i] = -conduct / C[i]
         B = np.zeros((nz, st.nd + st.nu))
-        for i in range(nz):
-            B[i, st.outdoor_index] = U[i] / C[i]
+        if st.nd:
+            for i in range(nz):
+                B[i, st.outdoor_index] = self._values[f"U_{_pfx(i)}"] / C[i]
         for k, zone in enumerate(st.input_zones):
             B[zone, st.nd + k] = self._values[f"eta_input{k}"] / C[zone]
         return A, B
 
     def _discrete(self, dt: float) -> tuple[np.ndarray, np.ndarray]:
-        """Exact ZOH discretization ``(F, G)`` at step ``dt``."""
+        """Exact ZOH discretization ``(F, G)`` at step ``dt``.
+
+        Computed as the block matrix exponential ``expm([[A·dt, B·dt], [0, 0]])``
+        instead of ``A⁻¹ (F - I) B``: exact and well-conditioned even for
+        singular ``A`` (adiabatic 1-zone model, where ``A = 0``) or tiny
+        time steps, with no ``expm − I`` cancellation.
+        """
         if self._dt_cache and self._dt_cache[0] == dt:
             return self._dt_cache[1]
         A, B = self._continuous()
-        F = expm(A * dt)
-        G = solve(A, (F - np.eye(A.shape[0])) @ B)
+        nz, m = A.shape[0], B.shape[1]
+        M = np.zeros((nz + m, nz + m))
+        M[:nz, :nz] = A * dt
+        M[:nz, nz:] = B * dt
+        EM = expm(M)
+        F, G = EM[:nz, :nz], EM[:nz, nz:]
         self._dt_cache = (dt, (F, G))
         return F, G
 

@@ -32,6 +32,10 @@ def build_actions(win) -> dict[str, QAction]:
         win, "E&xport chunks…", win._export_chunks,
         tooltip="Export pre-processed chunks (CSV/HDF5)",
     )
+    act["export_model"] = make_action(
+        win, "Export identified &model…", win._export_model, shortcut="Ctrl+E",
+        tooltip="Export the identified model (JSON or standalone Python script)",
+    )
     act["quit"] = make_action(win, "E&xit", win.close)
     act["undo"] = win.model.undo_stack.createUndoAction(win, "&Undo")
     act["undo"].setShortcut(QKeySequence("Ctrl+Z"))
@@ -127,10 +131,14 @@ def build_actions(win) -> dict[str, QAction]:
     win.act = act  # context menu / tool strip helpers reference the actions
     add_menu(
         bar, "&File",
-        [act["import"], act["open"], act["save"], "-", act["export"], "-", act["quit"]],
+        [act["import"], act["open"], act["save"], "-",
+         act["export"], act["export_model"], "-", act["quit"]],
     )
     add_menu(bar, "&Edit", [act["undo"], act["redo"]])
-    add_menu(bar, "&Identification", [act["run"], act["settings"], act["export"]])
+    add_menu(
+        bar, "&Identification",
+        [act["run"], act["settings"], act["export"], act["export_model"]],
+    )
     add_menu(
         bar, "&View",
         [

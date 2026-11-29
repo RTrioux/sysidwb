@@ -36,7 +36,10 @@ class ReportDock(QWidget):
         self._notes.setMaximumHeight(110)
 
         export = QPushButton("Export params…")
-        export.setToolTip("Save the identified parameters (with units) as JSON")
+        export.setToolTip(
+            "Parameters only, as JSON — for the full model "
+            "(structure, settings, windows) use File → Export identified model"
+        )
         export.clicked.connect(self._export_params)
 
         tabs = QTabWidget()

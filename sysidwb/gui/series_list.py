@@ -8,9 +8,10 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import Qt, pyqtSignal
-from PyQt6.QtGui import QBrush, QColor
+from PyQt6.QtGui import QBrush, QColor, QPalette
 from PyQt6.QtWidgets import (
     QAbstractItemView,
+    QApplication,
     QComboBox,
     QTableWidget,
     QTableWidgetItem,
@@ -136,7 +137,30 @@ class SeriesDock(QWidget):
         self.sig_selection_changed.emit(self._series[item.row()].name)
 
     def _color_role_combo(self, combo: QComboBox, role: Role) -> None:
-        combo.setStyleSheet(f"color: {role_color(role)};")
+        """Tint the combo text with the role color, keeping the theme background.
+
+        A stylesheet would hand the widget over to QStyleSheetStyle, which
+        paints its own (unthemed, light) background — the bug behind the
+        "reversed theme" combos.  Tinting a *copy of the current application
+        palette* keeps the themed background; the copy must come from the
+        app palette (not from a bare ``QPalette()``), because Qt resolves a
+        custom palette against the widget's *previous* palette, which
+        would freeze the old theme's background.  MainWindow re-runs
+        :meth:`refresh_role_colors` after every theme switch.
+        """
+        pal = QPalette(QApplication.palette())
+        color = QColor(role_color(role))
+        pal.setColor(QPalette.ColorRole.WindowText, color)
+        pal.setColor(QPalette.ColorRole.Text, color)
+        pal.setColor(QPalette.ColorRole.ButtonText, color)
+        combo.setPalette(pal)
+
+    def refresh_role_colors(self) -> None:
+        """Re-apply role colors after a theme switch (called by MainWindow)."""
+        for row, s in enumerate(self._series):
+            combo = self._table.cellWidget(row, 1)
+            if isinstance(combo, QComboBox):
+                self._color_role_combo(combo, s.role)
 
 
 class _qcombo_blocker:

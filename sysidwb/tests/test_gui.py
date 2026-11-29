@@ -622,3 +622,51 @@ def test_tool_button_stays_short_and_unchecks(qt_app):
     win.act["zoom_in"].setChecked(True)
     assert win.act["select_window"].isChecked() is False
     assert win.act["zoom_in"].isChecked() is True
+
+
+def test_role_combo_follows_theme(qt_app):
+    """Role combos keep the themed background (no unthemed stylesheet)."""
+    from PyQt6.QtGui import QPalette
+
+    from sysidwb.gui.series_list import SeriesDock
+    from sysidwb.gui.theme import apply_theme
+
+    apply_theme(qt_app, True)  # dark
+    dock = SeriesDock()
+    dock.set_series([TimeSeries("temp", np.arange(3.0), np.zeros(3), "°C", Role.OUTPUT)])
+    combo = dock._table.cellWidget(0, 1)
+    # palette-based coloring, no stylesheet (a stylesheet would force an
+    # unthemed QStyleSheetStyle background — the "reversed theme" bug)
+    assert combo.styleSheet() == ""
+    pal = combo.palette()
+    assert pal.color(QPalette.ColorRole.Base).name() == "#1b1b1b"
+    assert pal.color(QPalette.ColorRole.WindowText).name() == "#e8590c"  # role color
+    # theme switch + refresh re-colors on the new themed background
+    apply_theme(qt_app, False)
+    dock.refresh_role_colors()
+    pal = combo.palette()
+    assert pal.color(QPalette.ColorRole.Base).name() == "#ffffff"
+    assert pal.color(QPalette.ColorRole.WindowText).name() == "#e8590c"
+    apply_theme(qt_app, True)  # restore dark for the other tests
+
+
+def test_validate_allows_no_disturbance(qt_app):
+    """Identification is possible without a disturbance (adiabatic model)."""
+    win = _make_window(qt_app)
+    win.apply_import(_mini_import())
+    t0 = win.series[0].t_start
+    win.model.add(t0, t0 + 3600)
+    assert win.runs._validate() is None
+    # dropping the disturbance too still works (input-only model)...
+    win._on_role_changed("outdoor", Role.UNUSED)
+    assert win.runs._validate() is None
+    # ...but no driver at all is rejected
+    win._on_role_changed("power", Role.UNUSED)
+    msg = win.runs._validate()
+    assert msg is not None and "input (u) or disturbance (d)" in msg
+
+
+def test_export_model_action_exists(qt_app):
+    win = _make_window(qt_app)
+    assert "export_model" in win.act
+    assert win.act["export_model"].shortcut().toString() == "Ctrl+E"
