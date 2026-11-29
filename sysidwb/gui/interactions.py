@@ -3,9 +3,9 @@
 These are the low-level pieces used by :mod:`sysidwb.gui.plot_stack`:
 
 - :class:`TimeAxisItem` — timezone-aware tick labels;
-- :class:`DrawViewBox` — left-drag semantics switchable per mode:
-  ``draw_mode`` drags new time windows, ``zoom_mode`` rubbers a zoom-in
-  range (MATLAB-style; a click zooms 2x around the click);
+- :class:`DrawViewBox` — default left-drag drags new time windows,
+  middle-drag pans; when ``zoom_mode`` is on, left-drag rubber-bands a
+  zoom-in range (MATLAB-style; a click zooms 2x around the click);
 - :class:`WheelToScrollFilter` — the mouse wheel scrolls the plot stack
   vertically instead of zooming.
 """
@@ -48,16 +48,18 @@ class TimeAxisItem(pg.AxisItem):
 
 
 class DrawViewBox(pg.ViewBox):
-    """ViewBox with drag-to-draw and drag-to-zoom modes (left button).
+    """ViewBox with the app's default/zoom drag semantics.
 
-    Signals are emitted in *view* (data) coordinates:
+    Default mode (nothing toggled):
+    - left-drag draws a new time window (the core interaction of the app),
+    - middle-drag pans (pyqtgraph native),
+    - the wheel scrolls the stack (see :class:`WheelToScrollFilter`).
 
-    - ``sig_draw_started/moved/finished(x0, x1)`` — window drawing;
-    - ``sig_zoom_selected(x0, x1)`` — rubber-band zoom-in (drag);
-    - ``sig_zoom_click(x)`` — click zoom-in (zooms 2x around ``x``).
+    Zoom mode (toolbar "Zoom in X" checked):
+    - left-drag rubber-bands a zoom-in range (MATLAB-style),
+    - a single left click zooms 2x around the click.
     """
 
-    draw_mode = False
     zoom_mode = False
     sig_draw_started = pyqtSignal(float)
     sig_draw_moved = pyqtSignal(float)
@@ -94,13 +96,15 @@ class DrawViewBox(pg.ViewBox):
         self._band.setRegion((x0, x1))
 
     def mouseDragEvent(self, ev, axis=None):  # noqa: N802 (pyqtgraph API)
-        if axis is not None or ev.button() != Qt.MouseButton.LeftButton:
+        if axis is not None:
             return super().mouseDragEvent(ev, axis)
-        if self.draw_mode:
-            return self._handle_draw(ev)
+        if ev.button() == Qt.MouseButton.MiddleButton:
+            return super().mouseDragEvent(ev, axis)  # pan anywhere
+        if ev.button() != Qt.MouseButton.LeftButton:
+            return super().mouseDragEvent(ev, axis)
         if self.zoom_mode:
             return self._handle_zoom(ev)
-        return super().mouseDragEvent(ev, axis)
+        return self._handle_draw(ev)  # default: drawing time windows
 
     def _handle_draw(self, ev) -> None:
         ev.accept()

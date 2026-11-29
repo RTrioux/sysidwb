@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PyQt6.QtGui import QAction, QActionGroup, QKeySequence, QShortcut
+from PyQt6.QtGui import QAction, QKeySequence, QShortcut
 from PyQt6.QtWidgets import QMenuBar, QToolBar
 
 from sysidwb.gui.widgets import add_menu, make_action
@@ -53,16 +53,12 @@ def build_actions(win) -> dict[str, QAction]:
         win, "&Reset zoom", win._reset_zoom, shortcut="Ctrl+0",
         tooltip="Fit all series horizontally",
     )
-    act["draw"] = make_action(
-        win, "&Draw windows", None, checkable=True,
-        tooltip="Drag on the plots to create time windows (Ctrl+D)",
-    )
-    act["draw"].setShortcut(QKeySequence("Ctrl+D"))
-    act["draw"].toggled.connect(win.stack.set_draw_mode)
+    # drawing windows is the default left-drag behavior: no button for it.
     act["zoom_in"] = make_action(
         win, "Zoom in &X", None, checkable=True,
-        tooltip="Drag to rubber-band the zoom range; a single click zooms 2x "
-                "around the click (Ctrl++)",
+        tooltip="Zoom tool: drag to rubber-band the zoom range; a single "
+                "click zooms 2x around the click. Esc or click again to go "
+                "back to window drawing.",
     )
     act["zoom_in"].setShortcut(QKeySequence("Ctrl++"))
     act["zoom_in"].toggled.connect(win.stack.set_zoom_mode)
@@ -71,17 +67,16 @@ def build_actions(win) -> dict[str, QAction]:
         tooltip="Zoom out 2x around the current view center",
     )
     act["theme"] = make_action(
-        win, "&Dark theme", win._toggle_theme, checkable=True,
+        win, "&Dark theme", None, checkable=True,
         tooltip="Toggle dark/light theme",
     )
     act["theme"].setChecked(True)
+    act["theme"].toggled.connect(win._toggle_theme)
     QShortcut(QKeySequence("Del"), win).activated.connect(win._remove_selected)
-
-    # draw/zoom are mutually exclusive tool modes
-    group = QActionGroup(win)
-    group.setExclusive(True)
-    group.addAction(act["draw"])
-    group.addAction(act["zoom_in"])
+    # Esc always returns to the default mode (drawing windows)
+    QShortcut(QKeySequence("Esc"), win).activated.connect(
+        lambda: win.act["zoom_in"].setChecked(False)
+    )
 
     # menus ------------------------------------------------------------------
     add_menu(
@@ -93,7 +88,7 @@ def build_actions(win) -> dict[str, QAction]:
     add_menu(
         bar, "&View",
         [
-            act["draw"], act["zoom_in"], act["zoom_out"], act["reset_zoom"],
+            act["zoom_in"], act["zoom_out"], act["reset_zoom"],
             act["add_panel"], act["theme"], "-",
             *[win.docks[name].toggleViewAction() for name in win.docks],
         ],
@@ -106,7 +101,7 @@ def build_actions(win) -> dict[str, QAction]:
     for action in (
         act["run"],
         None,
-        act["draw"], act["zoom_in"], act["zoom_out"], act["reset_zoom"],
+        act["zoom_in"], act["zoom_out"], act["reset_zoom"],
         None,
         act["add_panel"], act["theme"],
     ):

@@ -131,10 +131,7 @@ class MainWindow(QMainWindow):
         self.model.undo_stack.clear()
         self.report_dock.show_result(None)
         self._reset_zoom()
-        roles = sorted({s.role.value for s in self.series if s.role is not Role.UNUSED})
-        msg = f"imported {len(self.series)} series ({result.format})"
-        if roles:
-            msg += f" — auto roles: {', '.join(roles)}"
+        msg = f"imported {len(self.series)} series ({result.format}) — assign roles in the dock"
         if result.warnings:
             msg += " | " + "; ".join(result.warnings)
         self.status(msg)

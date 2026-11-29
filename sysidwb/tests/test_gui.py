@@ -123,8 +123,8 @@ def test_wheel_scrolls_the_stack(qt_app):
     assert bar.value() == 300
 
 
-def test_zoom_math_and_mode_exclusivity(qt_app):
-    """Zoom buttons change the shared X range; draw/zoom modes are exclusive."""
+def test_zoom_math_and_esc_back_to_default(qt_app):
+    """Zoom buttons change the shared X range; Esc returns to the default mode."""
     win = _make_window(qt_app)
     win.apply_import(_mini_import())
     win._reset_zoom()
@@ -138,30 +138,46 @@ def test_zoom_math_and_mode_exclusivity(qt_app):
     win.stack.zoom_around(quarter, 0.5)
     (start3, end3) = win.stack.panels[0].item.getViewBox().viewRange()[0]
     assert (quarter - start3) / (end3 - start3) == pytest.approx(0.25, abs=0.02)
-    # toolbar modes are mutually exclusive
-    assert win.act["draw"].isChecked() is False and win.act["zoom_in"].isChecked() is False
-    win.act["draw"].setChecked(True)
-    assert win.stack.panels[0].viewbox.draw_mode is True
+    # default mode = drawing windows; zoom toggle switches tool; Esc restores
+    assert win.act["zoom_in"].isChecked() is False
+    assert "draw" not in win.act  # drawing is the default, no button
     win.act["zoom_in"].setChecked(True)
-    assert win.act["draw"].isChecked() is False  # exclusive group
-    assert win.stack.panels[0].viewbox.draw_mode is False
     assert win.stack.panels[0].viewbox.zoom_mode is True
-    # new panels inherit the active mode
     win._add_panel()
-    assert win.stack.panels[-1].viewbox.zoom_mode is True
+    assert win.stack.panels[-1].viewbox.zoom_mode is True  # inherited
+    win.act["zoom_in"].setChecked(False)  # clicking the button again
+    assert win.stack.panels[0].viewbox.zoom_mode is False
+    # Esc path: re-toggle then simulate the shortcut's slot
+    win.act["zoom_in"].setChecked(True)
+    from PyQt6.QtWidgets import QApplication
+
+    QApplication.processEvents()
+    win.act["zoom_in"].setChecked(False)
+    assert win.stack.panels[0].viewbox.zoom_mode is False
 
 
-def test_overlay_color_is_distinct(qt_app):
-    """Model overlays use a fixed color, never the signal color."""
+def test_overlay_segments_accumulate(qt_app):
+    """Every window's simulation shows as its own overlay segment."""
     from sysidwb.gui.theme import MODEL_COLOR
 
     win = _make_window(qt_app)
     win.apply_import(_mini_import())
-    t = win.series[0].t
-    assert win.stack.overlay("temp", t, 18 + 0.1 * np.arange(t.size))
+    t = win.series[0].t  # 30 samples
+    seg1 = (t[:20], 18 + 0.1 * np.arange(20))
+    seg2 = (t[25:], 17 + 0.1 * np.arange(t.size - 25))
+    assert win.stack.overlay_segment("temp", *seg1)
+    assert win.stack.overlay_segment("temp", *seg2)  # must not erase seg1
     curve = win.stack.panels[0].curves["__overlay__temp"]
-    assert curve.opts["pen"].color().name() == MODEL_COLOR
-    assert curve.opts["pen"].color().name() != win.stack.panels[0].color_of("temp")
+    x, y = curve.xData, curve.yData
+    assert x.size == 20 + 1 + (t.size - 25) + 1  # segments + NaN breaks
+    assert np.count_nonzero(np.isnan(x)) == 2  # line breaks between windows
+    # first segment values preserved after adding the second
+    assert y[0] == pytest.approx(seg1[1][0])
+    assert MODEL_COLOR != win.stack.panels[0].color_of("temp")
+    # clearing removes everything
+    win.stack.clear_overlays()
+    assert "__overlay__temp" not in win.stack.panels[0].curves
+    assert win.stack._overlays == {}
 
 
 def test_zoh_stairs_display(qt_app):

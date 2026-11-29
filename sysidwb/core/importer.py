@@ -14,9 +14,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from sysidwb.core.series import Role, TimeSeries, drop_nonfinite
+from sysidwb.core.series import TimeSeries, drop_nonfinite
 
-__all__ = ["ImportResult", "import_file", "guess_roles"]
+__all__ = ["ImportResult", "import_file"]
 
 TIME_COLUMNS = ("_time", "time", "timestamp", "datetime", "date", "last_changed", "last_updated")
 SUFFIXES = (".csv", ".h5", ".hdf5", ".json")
@@ -162,7 +162,11 @@ def _import_hdf5(path: Path, warnings: list[str]) -> list[TimeSeries]:
 
 
 def import_file(path: str | Path) -> ImportResult:
-    """Import any supported file into a list of raw :class:`TimeSeries`."""
+    """Import any supported file into a list of raw :class:`TimeSeries`.
+
+    Every series imports with role UNUSED — roles are the user's decision
+    (set them in the "Signals & roles" dock).
+    """
     path = Path(path)
     if not path.exists():
         raise ImportError_(f"file not found: {path}")
@@ -184,7 +188,6 @@ def import_file(path: str | Path) -> ImportResult:
         raise ImportError_(f"{path.name}: no usable time series found")
     for s in series:
         s.unit = s.unit or _guess_unit(s.name)
-        s.role = guess_role(s.name)
     return ImportResult(series=series, path=path, format=fmt, warnings=warnings)
 
 
@@ -196,21 +199,3 @@ def _guess_unit(name: str) -> str | None:
     if "power" in low or "watt" in low:
         return "W"
     return None
-
-
-def guess_role(name: str) -> Role:
-    """Conservative role heuristic applied on import (user can override)."""
-    low = name.lower()
-    if "forecast" in low or "outdoor" in low or "outside" in low or "exterior" in low:
-        return Role.DISTURBANCE
-    if "power" in low or "chauffage" in low:
-        return Role.INPUT
-    if "temp" in low:
-        return Role.OUTPUT
-    return Role.UNUSED
-
-
-def guess_roles(series: list[TimeSeries]) -> None:
-    """Apply :func:`guess_role` in place on all series."""
-    for s in series:
-        s.role = guess_role(s.name)

@@ -83,8 +83,8 @@ class PlotStack(QWidget):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self.panels: list[Panel] = []
-        self._draw_mode = False
         self._zoom_mode = False
+        self._overlays: dict[str, list[tuple[np.ndarray, np.ndarray]]] = {}
         self._container = QWidget()
         self._layout = QVBoxLayout(self._container)
         self._layout.setContentsMargins(0, 0, 0, 0)
@@ -97,7 +97,7 @@ class PlotStack(QWidget):
         outer.setContentsMargins(0, 0, 0, 0)
         outer.addWidget(self._scroll)
         # toolbar interactions: zoom-in drag/click handled inside the stack
-        self.sig_zoom_selected.connect(self.zoom_to_range)
+        self.sig_zoom_selected.connect(self.set_x_range)
         self.sig_zoom_click.connect(lambda x: self.zoom_around(x, 0.5))
 
     # ------------------------------------------------------------------ panels
@@ -119,13 +119,9 @@ class PlotStack(QWidget):
         return panel
 
     def _apply_modes(self, panel: Panel) -> None:
-        """Propagate the active draw/zoom mode to one panel."""
-        panel.viewbox.draw_mode = self._draw_mode
+        """Propagate the active zoom mode to one panel."""
         panel.viewbox.zoom_mode = self._zoom_mode
-        if self._draw_mode:
-            panel.set_cursor(Qt.CursorShape.CrossCursor)
-        elif self._zoom_mode:
-            panel.set_cursor(Qt.CursorShape.SizeHorCursor)
+        panel.set_cursor(Qt.CursorShape.SizeHorCursor if self._zoom_mode else None)
 
     def remove_all_panels(self) -> None:
         for panel in self.panels:
@@ -174,13 +170,9 @@ class PlotStack(QWidget):
             panel.item.enableAutoRange(axis="y", enable=True)
 
     def set_x_range(self, start: float, end: float) -> None:
-        """Zoom all panels to [start, end]."""
+        """Zoom all panels to [start, end] (used by rubber-band zoom, dock)."""
         if self.panels and end > start:
             self.panels[0].item.setXRange(start, end, padding=0.02)
-
-    def zoom_to_range(self, start: float, end: float) -> None:
-        """Rubber-band zoom result: fit exactly on [start, end]."""
-        self.set_x_range(start, end)
 
     def zoom_around(self, x: float, factor: float) -> None:
         """Zoom in (factor < 1) or out (factor > 1) keeping abscissa ``x`` fixed.
@@ -210,43 +202,56 @@ class PlotStack(QWidget):
                 axis.tz = tz
 
     # ------------------------------------------------------------------- modes
-    def set_draw_mode(self, active: bool) -> None:
-        """Drag on the plots = create time windows."""
-        self._draw_mode = active
-        for panel in self.panels:
-            panel.viewbox.draw_mode = active
-            panel.set_cursor(Qt.CursorShape.CrossCursor if active else None)
-
     def set_zoom_mode(self, active: bool) -> None:
-        """Drag on the plots = rubber-band zoom; click = zoom 2x in."""
+        """Zoom-in tool: drag = rubber band, click = 2x in.  Off = draw windows."""
         self._zoom_mode = active
         for panel in self.panels:
             panel.viewbox.zoom_mode = active
             panel.set_cursor(Qt.CursorShape.SizeHorCursor if active else None)
 
     # --------------------------------------------------------------- overlays
-    def overlay(self, name: str, t: np.ndarray, y: np.ndarray) -> bool:
-        """Overlay the model simulation (dashed, fixed model color)."""
+    def overlay_segment(self, name: str, t: np.ndarray, y: np.ndarray) -> bool:
+        """Add one window's simulated segment for output ``name``.
+
+        Segments accumulate: every window gets its own dashed piece,
+        separated by a NaN break (no line drawn between windows).
+        Returns False if ``name`` is not plotted.
+        """
         idx = self.panel_index(name)
         if idx is None:
             return False
-        panel = self.panels[idx]
-        self.clear_overlay(name)
-        pen = pg.mkPen(MODEL_COLOR, width=2, style=Qt.PenStyle.DashLine)
-        label = f"<span style='color:{MODEL_COLOR}'>&#9881; {name} (model)</span>"
-        curve = panel.item.plot(
-            np.asarray(t), np.asarray(y), pen=pen, name=label, connect="finite"
+        self._overlays.setdefault(name, []).append(
+            (np.asarray(t, dtype=np.float64), np.asarray(y, dtype=np.float64))
         )
-        curve.setZValue(5)
-        panel.curves[f"__overlay__{name}"] = curve
+        self._rebuild_overlay(name)
         return True
 
-    def clear_overlay(self, name: str) -> None:
+    def _rebuild_overlay(self, name: str) -> None:
+        """Redraw the overlay curve of ``name`` from its segments."""
         idx = self.panel_index(name)
-        if idx is not None:
-            self.panels[idx].remove_series(f"__overlay__{name}")
+        if idx is None:
+            return
+        panel = self.panels[idx]
+        key = f"__overlay__{name}"
+        segments = self._overlays.get(name, [])
+        if not segments:
+            panel.remove_series(key)
+            return
+        # NaN row between segments so the dashed line breaks across windows
+        x = np.concatenate([np.append(t, np.nan) for t, _ in segments])
+        y = np.concatenate([np.append(v, np.nan) for _, v in segments])
+        if key in panel.curves:
+            panel.curves[key].setData(x=x, y=y)
+            return
+        pen = pg.mkPen(MODEL_COLOR, width=2, style=Qt.PenStyle.DashLine)
+        label = f"<span style='color:{MODEL_COLOR}'>&#9881; {name} (model)</span>"
+        curve = panel.item.plot(x, y, pen=pen, name=label, connect="finite")
+        curve.setZValue(5)
+        panel.curves[key] = curve
 
     def clear_overlays(self) -> None:
+        """Remove every model overlay segment (all windows)."""
+        self._overlays.clear()
         for panel in self.panels:
             for key in [k for k in panel.curves if k.startswith("__overlay__")]:
                 panel.remove_series(key)

@@ -128,7 +128,7 @@ class SessionIO:
                 if sim is None:
                     continue
                 for j, out in enumerate(chunk.outputs):
-                    stack.overlay(out, chunk.t, sim[:, j])
+                    stack.overlay_segment(out, chunk.t, sim[:, j])
         except Exception as exc:  # noqa: BLE001 - partial session is still useful
             LOG.warning("model replay failed: %s", exc)
             self.win.status(f"model replay failed ({exc}) — parameters shown in report only")

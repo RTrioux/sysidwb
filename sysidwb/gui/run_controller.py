@@ -101,14 +101,17 @@ class RunController:
             )
 
     def overlay(self, result: IdentificationResult, chunks: list) -> None:
-        """Overlay simulated outputs (dashed) on each output's panel."""
+        """Overlay simulated outputs (dashed) on each output's panel.
+
+        One segment per window: every window shows its own simulation.
+        """
         self.win.stack.clear_overlays()
         for chunk in chunks:
             sim = result.sims.get(chunk.index)
             if sim is None:
                 continue
             for j, out in enumerate(chunk.outputs):
-                if not self.win.stack.overlay(out, chunk.t, sim[:, j]):
+                if not self.win.stack.overlay_segment(out, chunk.t, sim[:, j]):
                     result.warnings.append(f"output '{out}' is not plotted — overlay skipped")
 
     def _finish(self) -> None:

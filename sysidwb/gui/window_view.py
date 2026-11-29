@@ -75,18 +75,21 @@ class WindowRegion(pg.LinearRegionItem):
     def mouseDragEvent(self, ev):  # noqa: N802 (pyqtgraph API)
         if ev.button() != Qt.MouseButton.LeftButton:
             return super().mouseDragEvent(ev)
+        vb = self.getViewBox()
+        if getattr(vb, "zoom_mode", False):
+            return super().mouseDragEvent(ev)  # zoom tool has priority
         if ev.isStart():
-            x0 = ev.buttonDownPos().x()
-            self._edge = self.edge_at(x0)
-        if self._edge is None:
-            return  # interior: do not accept -> view box pans the signals
+            self._edge = self.edge_at(ev.buttonDownPos().x())
+        if self._edge is not None:
+            return self._drag_edge(ev)
+        return self._pan(ev)  # interior: pan the signals, never draw/move
+
+    def _drag_edge(self, ev) -> None:
+        """Live-resize the grabbed edge (committed on release)."""
         ev.accept()
         x = ev.pos().x()
         start, end = self.getRegion()
-        if self._edge == 0:
-            bounds = (min(x, end), end)
-        else:
-            bounds = (start, max(x, start))
+        bounds = (min(x, end), end) if self._edge == 0 else (start, max(x, start))
         self.blockSignals(True)
         self.setRegion(bounds)
         self.blockSignals(False)
@@ -94,14 +97,26 @@ class WindowRegion(pg.LinearRegionItem):
             self.sig_edge_changed.emit(self.wid, *self.getRegion())
             self._edge = None
 
+    def _pan(self, ev) -> None:
+        """Accept the drag and pan the view (same math as ViewBox pan)."""
+        ev.accept()
+        vb = self.getViewBox()
+        if vb is None:
+            return
+        dif = ev.pos() - ev.lastPos()
+        vb.translateBy(x=-dif.x(), y=-dif.y())
+
     def hoverEvent(self, ev):  # noqa: N802 (pyqtgraph API)
         """Show the <-> cursor only near the edges; nothing inside otherwise."""
         if ev.isExit():
             self._apply_cursor(None)
             return
+        vb = self.getViewBox()
+        if getattr(vb, "zoom_mode", False):
+            self._apply_cursor(None)  # the zoom tool cursor stays
+            return
         edge = self.edge_at(ev.pos().x())
         self._apply_cursor(Qt.CursorShape.SizeHorCursor if edge is not None else None)
-        # hover brush styling handled by pyqtgraph
         super().hoverEvent(ev)
 
     def _apply_cursor(self, cursor) -> None:

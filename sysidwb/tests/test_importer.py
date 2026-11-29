@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from sysidwb.core.importer import guess_role, import_file
+from sysidwb.core.importer import import_file
 from sysidwb.core.series import Role
 
 REPO = Path(__file__).resolve().parents[2]
@@ -18,7 +18,8 @@ def test_wide_csv(wide_csv):
     assert names == {"room_temp", "heater", "outdoor"}  # .value stripped
     assert result.format == "wide-csv"
     room = next(s for s in result.series if s.name == "room_temp")
-    assert room.role is Role.OUTPUT  # heuristic
+    assert room.role is Role.UNUSED  # roles are never auto-assigned on import
+    assert room.unit == "°C"
     assert room.t.size == 20  # sparse rows dropped, no NaN kept
     assert np.all(np.diff(room.t) > 0)
 
@@ -81,11 +82,15 @@ def test_hdf5_sysidwb_layout(tmp_path, rc_data):
     assert len(result.series[0].t) == chunks[0].n
 
 
-def test_guess_role():
-    assert guess_role("thermometre_salon_temperature") is Role.OUTPUT
-    assert guess_role("chauffage_salon_power") is Role.INPUT
-    assert guess_role("forecast_maison_temperature.temperature") is Role.DISTURBANCE
-    assert guess_role("presence_salon") is Role.UNUSED
+def test_unit_guess_only_not_roles(tmp_path):
+    """Importers stay role-neutral: units may be guessed, roles never."""
+    path = tmp_path / "u.csv"
+    path.write_text("_time,x_power,y_temp\n1,1,2\n", encoding="utf-8")
+    result = import_file(path)
+    units = {s.name: s.unit for s in result.series}
+    roles = {s.name: s.role for s in result.series}
+    assert units["x_power"] == "W" and units["y_temp"] == "°C"
+    assert set(roles.values()) == {Role.UNUSED}
 
 
 def test_real_example_file():
@@ -95,9 +100,8 @@ def test_real_example_file():
     result = import_file(REAL_EXAMPLE)
     assert len(result.series) == 13
     salon = next(s for s in result.series if "salon_temperature" in s.name)
-    assert salon.role is Role.OUTPUT
+    assert salon.role is Role.UNUSED  # user assigns roles, importer stays neutral
+    assert salon.unit == "°C"
     assert salon.t[0] == pytest.approx(1795447200.0)  # 2026-11-23 15:20 UTC
     power = next(s for s in result.series if "chauffage_salon" in s.name)
-    assert power.role is Role.INPUT
-    forecast = next(s for s in result.series if "forecast" in s.name)
-    assert forecast.role is Role.DISTURBANCE
+    assert power.unit == "W"
