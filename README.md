@@ -1,5 +1,8 @@
 # SysID Workbench (`sysidwb`)
 
+![SysID Workbench: stacked ZOH plots, identification (blue) and testing (red)
+time windows, model overlay, report dock](images/illustration.png)
+
 A PyQt6 desktop application for **grey-box system identification on hand-picked time
 windows**: import unsynchronized multivariate logs, stack them as plots, select time
 windows by dragging, identify a physical model on those windows, and overlay the model
