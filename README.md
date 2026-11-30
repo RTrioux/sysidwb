@@ -208,3 +208,8 @@ dataset are skipped when `../data/extract_26_11_influxcli.csv` is absent.
 
 Cloud/sync, streaming acquisition, black-box ML methods, automatic window
 suggestion, real-time control output.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
+
