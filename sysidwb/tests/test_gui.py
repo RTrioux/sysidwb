@@ -837,9 +837,12 @@ def test_add_testing_window_button(qt_app):
     windows = win.model.windows()
     assert len(windows) == 1
     assert windows[0].kind == "testing"
+    # a big identification window (same view span) must NOT swallow the
+    # testing window: identification and testing never merge
     buttons["＋ identification"].click()
     QApplication.processEvents()
-    assert all(w.kind == "identification" for w in win.model.windows())
+    kinds = sorted(w.kind for w in win.model.windows())
+    assert kinds == ["identification", "testing"]
 
 
 def test_report_validation_tab(qt_app):
@@ -875,3 +878,25 @@ def test_report_validation_tab(qt_app):
     dock.show_result(None)
     assert not tabs.isTabVisible(val_index)
     assert dock._validation.rowCount() == 0
+
+
+def test_kinds_survive_overlap_and_resize(qt_app):
+    """Regression: testing windows survive overlapping adds and edge drags."""
+    win = _make_window(qt_app)
+    win.apply_import(_mini_import())
+    t0 = win.series[0].t_start
+    # small testing window first
+    win.model.add(t0 + 600, t0 + 2400, "testing")
+    wid = win.model.windows()[0].id
+    # big identification window at the same start (the "＋ identification"
+    # button on a zoomed-out view) must NOT merge it away
+    win.model.add(t0, t0 + 8000, "identification")
+    windows = win.model.windows()
+    assert len(windows) == 2
+    kinds = sorted(w.kind for w in windows)
+    assert kinds == ["identification", "testing"]
+    # resizing a testing window keeps it testing (edit used to reset kind)
+    win.model.edit(wid, t0 + 1200, t0 + 3000)
+    window = next(w for w in win.model.windows() if w.id == wid)
+    assert window.kind == "testing"
+    assert (window.start, window.end) == (t0 + 1200, t0 + 3000)

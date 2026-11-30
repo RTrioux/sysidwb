@@ -44,22 +44,26 @@ class GWindow:
 
 
 def _merge(items: list[GWindow], preferred: int | None = None) -> list[GWindow]:
-    """Sorted, non-overlapping union; overlapping groups keep one id.
+    """Sorted union **per kind**; overlapping groups keep one id.
 
-    The kept id is ``preferred`` when the group contains it, otherwise the id
-    of the earliest-starting window of the group.
+    Windows only merge within their own kind (identification/testing never
+    merge — they may overlap).  The kept id is ``preferred`` when the group
+    contains it, otherwise the id of the earliest-starting window.
     """
-    ordered = sorted(items, key=lambda w: (w.start, w.end))
     out: list[GWindow] = []
-    for w in ordered:
-        if out and w.start <= out[-1].end:  # overlap or touching
-            prev = out[-1]
-            wid = preferred if preferred in (prev.id, w.id) else prev.id
-            kind = KIND_TESTING if prev.is_testing and w.is_testing else KIND_IDENTIFICATION
-            out[-1] = GWindow(wid, prev.start, max(prev.end, w.end), kind)
-        else:
-            out.append(w)
-    return out
+    for kind in (KIND_IDENTIFICATION, KIND_TESTING):
+        group: list[GWindow] = []
+        for w in sorted(
+            (x for x in items if x.kind == kind), key=lambda x: (x.start, x.end)
+        ):
+            if group and w.start <= group[-1].end:  # overlap or touching
+                prev = group[-1]
+                wid = preferred if preferred in (prev.id, w.id) else prev.id
+                group[-1] = GWindow(wid, prev.start, max(prev.end, w.end), kind)
+            else:
+                group.append(w)
+        out.extend(group)
+    return sorted(out, key=lambda w: (w.start, w.end))
 
 
 class WindowsModel(QObject):
@@ -121,9 +125,12 @@ class WindowsModel(QObject):
         self._commit(self._windows + [new], "add window")
 
     def edit(self, wid: int, start: float, end: float) -> None:
-        """Move/resize window ``wid`` (re-merged; the id survives when possible)."""
+        """Move/resize window ``wid`` (re-merged; id and kind survive)."""
+        existing = next((w for w in self._windows if w.id == wid), None)
+        if existing is None:
+            return
         others = [w for w in self._windows if w.id != wid]
-        moved = GWindow(wid, start, max(end, start + 1e-9))
+        moved = GWindow(wid, start, max(end, start + 1e-9), existing.kind)
         merged = _merge(others + [moved], preferred=wid)
         self.undo_stack.push(_SnapshotCommand(self, self._windows, merged, "edit window"))
 

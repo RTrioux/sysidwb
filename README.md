@@ -51,8 +51,10 @@ pandas-HDF5 import).
      *evaluated* there, never trained on them. Add them with the dock's
      "＋ testing" button, drag them with the select tool like any window,
      and flip a window's kind anytime via right-click (plot region or dock
-     row). Merging keeps "identification" as soon as any merged window was
-     one.
+     row). Windows of the same kind merge on overlap; identification and
+     testing windows never merge — they may overlap (a hold-out inside a
+     bigger identification window is fine, and the selected region renders
+     on top).
 4. **Zoom tools** live in the narrow vertical strip docked at the left of
    the plots (also in the View menu and the right-click context menu):
    - *X+* (toggle, `Ctrl++`): drag a rubber band, or single-click to zoom

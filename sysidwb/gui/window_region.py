@@ -20,9 +20,12 @@ from sysidwb.gui.interactions import EDGE_PX
 from sysidwb.gui.theme import highlight_pen_color
 
 HOVER = "#91a7ff"
+HOVER_TEST = "#fa5252"
 BRUSH = (76, 114, 176, 60)
+BRUSH_HOVER = (76, 114, 176, 90)
 BRUSH_SEL = (255, 212, 59, 45)
 BRUSH_TEST = (224, 49, 49, 45)  # red fill for *testing* windows
+BRUSH_TEST_HOVER = (224, 49, 49, 90)
 TESTING_PEN = "#e03131"
 
 
@@ -59,16 +62,25 @@ class WindowRegion(pg.LinearRegionItem):
         self.set_selected(self._selected)
 
     def set_selected(self, selected: bool) -> None:
-        """Highlight styling for selection (edge lines + fill)."""
+        """Highlight styling for selection (edge lines + fill).
+
+        The hover styling is kind-aware too: the region the cursor is
+        sitting on (e.g. while right-clicking "mark as testing") must show
+        its own kind's colors immediately, not the default blue hover fill.
+        """
         self._selected = selected
+        self.setZValue(10 if selected else 0)  # selected region above overlaps
         prefs = current()
         testing = self.kind == "testing"
         color = highlight_pen_color() if selected else (
             TESTING_PEN if testing else prefs.region_color
         )
         fill = BRUSH_SEL if selected else (BRUSH_TEST if testing else BRUSH)
+        hover_fill = fill if selected else (
+            BRUSH_TEST_HOVER if testing else BRUSH_HOVER
+        )
         self.setBrush(pg.mkBrush(*fill))
-        self.setHoverBrush(pg.mkBrush(*BRUSH))
+        self.setHoverBrush(pg.mkBrush(*hover_fill))
         style = Qt.PenStyle.DashLine if testing and not selected else Qt.PenStyle.SolidLine
         for line in self.lines:
             line.setPen(
@@ -77,7 +89,10 @@ class WindowRegion(pg.LinearRegionItem):
                     style=style,
                 )
             )
-            line.setHoverPen(pg.mkPen(HOVER, width=prefs.region_edge_width + 1.0))
+            hover = HOVER_TEST if testing and not selected else HOVER
+            line.setHoverPen(
+                pg.mkPen(hover, width=prefs.region_edge_width + 1.0, style=style)
+            )
 
     # ------------------------------------------------------ edge management
     def _pad_data(self) -> float:

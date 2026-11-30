@@ -51,10 +51,13 @@ def normalize_windows(
     windows: Iterable[TimeWindow | tuple[float, float]],
     merge_gap: float = 0.0,
 ) -> list[TimeWindow]:
-    """Sort, validate and merge overlapping/touching windows.
+    """Sort, validate and merge overlapping/touching windows *per kind*.
 
-    Union semantics: any two windows that overlap *or* touch (``gap <=
-    merge_gap``) become a single window.  The result is strictly sorted and
+    Union semantics within one kind: two identification (or two testing)
+    windows that overlap *or* touch (``gap <= merge_gap``) become one.
+    Identification and testing windows **never** merge — they may overlap
+    (a testing window inside a bigger identification one is a valid
+    hold-out).  The result is sorted; windows of one kind are mutually
     non-overlapping.  Invalid (empty) intervals are dropped.
     """
     items = []
@@ -66,21 +69,17 @@ def normalize_windows(
             kind = w[2] if len(w) > 2 else KIND_IDENTIFICATION
         if e > s:
             items.append(TimeWindow(s, e, kind))
-    items.sort()
     out: list[TimeWindow] = []
-    for w in items:
-        if out and w.start <= out[-1].end + merge_gap:
-            prev = out[-1]
-            # a merged group is "identification" as soon as any member was:
-            # never silently turn an identification window into a testing one
-            kind = (
-                KIND_TESTING
-                if prev.kind == KIND_TESTING and w.kind == KIND_TESTING
-                else KIND_IDENTIFICATION
-            )
-            out[-1] = TimeWindow(prev.start, max(prev.end, w.end), kind)
-        else:
-            out.append(w)
+    for kind in (KIND_IDENTIFICATION, KIND_TESTING):
+        group: list[TimeWindow] = []
+        for w in sorted(x for x in items if x.kind == kind):
+            if group and w.start <= group[-1].end + merge_gap:
+                prev = group[-1]
+                group[-1] = TimeWindow(prev.start, max(prev.end, w.end), kind)
+            else:
+                group.append(w)
+        out.extend(group)
+    out.sort()
     return out
 
 

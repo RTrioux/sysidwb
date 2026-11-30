@@ -40,21 +40,33 @@ def test_effective_whole_range_when_empty():
 
 
 def test_window_kind_defaults_and_merge_rule():
-    """Windows default to 'identification'; a merged group keeps it."""
+    """Windows default to 'identification'; merges happen per kind only."""
     from sysidwb.core.windows import KIND_IDENTIFICATION, KIND_TESTING
 
     assert TimeWindow(0.0, 1.0).kind == KIND_IDENTIFICATION
-    # testing + identification overlap -> identification (never silently
-    # turn an identification window into a testing one)
-    merged = normalize_windows(
-        [TimeWindow(0.0, 10.0, KIND_TESTING), TimeWindow(5.0, 20.0, KIND_IDENTIFICATION)]
+    # identification and testing NEVER merge, even when overlapping
+    overlap = normalize_windows(
+        [TimeWindow(0.0, 20.0, KIND_IDENTIFICATION), TimeWindow(5.0, 10.0, KIND_TESTING)]
     )
-    assert merged == [TimeWindow(0.0, 20.0, KIND_IDENTIFICATION)]
-    # two testing windows still merge into a testing window
+    assert overlap == [
+        TimeWindow(0.0, 20.0, KIND_IDENTIFICATION),
+        TimeWindow(5.0, 10.0, KIND_TESTING),
+    ]
+    # same-kind windows still merge (union)
     both = normalize_windows(
         [TimeWindow(0.0, 10.0, KIND_TESTING), TimeWindow(10.0, 20.0, KIND_TESTING)]
     )
     assert both == [TimeWindow(0.0, 20.0, KIND_TESTING)]
+    # same-kind windows split by a different-kind window still merge
+    split = normalize_windows([
+        TimeWindow(0.0, 10.0, KIND_IDENTIFICATION),
+        TimeWindow(5.0, 15.0, KIND_TESTING),
+        TimeWindow(8.0, 12.0, KIND_IDENTIFICATION),
+    ])
+    assert split == [
+        TimeWindow(0.0, 12.0, KIND_IDENTIFICATION),
+        TimeWindow(5.0, 15.0, KIND_TESTING),
+    ]
     # legacy [start, end] tuples load as identification
-    legacy = normalize_windows([(0.0, 5.0), TimeWindow(5.0, 9.0, KIND_TESTING)])
-    assert legacy == [TimeWindow(0.0, 9.0, KIND_IDENTIFICATION)]
+    legacy = normalize_windows([(0.0, 5.0)])
+    assert legacy == [TimeWindow(0.0, 5.0, KIND_IDENTIFICATION)]
