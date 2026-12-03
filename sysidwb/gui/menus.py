@@ -36,6 +36,11 @@ def build_actions(win) -> dict[str, QAction]:
         win, "Export identified &model…", win._export_model, shortcut="Ctrl+E",
         tooltip="Export the identified model (JSON or standalone Python script)",
     )
+    act["import_model"] = make_action(
+        win, "Im&port identified model…", win._import_model,
+        tooltip="Load a previously exported model: shown in the report and "
+        "simulated on the current windows",
+    )
     act["quit"] = make_action(win, "E&xit", win.close)
     act["undo"] = win.model.undo_stack.createUndoAction(win, "&Undo")
     act["undo"].setShortcut(QKeySequence("Ctrl+Z"))
@@ -136,7 +141,7 @@ def build_actions(win) -> dict[str, QAction]:
     add_menu(
         bar, "&File",
         [act["import"], act["open"], act["save"], "-",
-         act["export"], act["export_model"], "-", act["quit"]],
+         act["export"], act["export_model"], act["import_model"], "-", act["quit"]],
     )
     add_menu(bar, "&Edit", [act["undo"], act["redo"]])
     add_menu(

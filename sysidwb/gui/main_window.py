@@ -242,10 +242,16 @@ class MainWindow(QMainWindow):
         self.status(f"exported {len(paths)} chunk(s) to {directory}")
 
     def _export_model(self) -> None:
-        """File → Export identified model (JSON or standalone Python loader)."""
-        from sysidwb.gui.model_export import export_model_dialog
+        """File → Export identified model (JSON or standalone Python script)."""
+        from sysidwb.gui.model_io import export_model_dialog
 
         export_model_dialog(self)
+
+    def _import_model(self) -> None:
+        """File → Import identified model (previously exported JSON)."""
+        from sysidwb.gui.model_io import import_model_dialog
+
+        import_model_dialog(self)
 
     # ------------------------------------------------------------------ settings
     def _edit_settings(self) -> None:

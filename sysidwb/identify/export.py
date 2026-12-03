@@ -20,7 +20,7 @@ from sysidwb.core.windows import TimeWindow
 from sysidwb.identify.settings import IdentifySettings, settings_to_dict
 from sysidwb.preprocess.settings import PreprocessSettings
 
-__all__ = ["model_payload", "export_model_json"]
+__all__ = ["model_payload", "export_model_json", "load_model_json"]
 
 _FORMAT = "sysidwb-model"
 _VERSION = 1
@@ -69,5 +69,37 @@ def export_model_json(path: str | Path, payload: dict) -> Path:
     path = Path(path)
     path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     return path
+
+
+def load_model_json(path: str | Path) -> ModelRecord:
+    """Read an exported model JSON back into a :class:`ModelRecord`.
+
+    The inverse of :func:`export_model_json` + :func:`model_payload`:
+    validates the format/version, then extracts method, structure and
+    parameters (with units/descriptions).  The record is ready for
+    ``get_method(...).rebuild`` — see :func:`sysidwb.gui.model_io.import_dialog`.
+    """
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or data.get("format") != _FORMAT:
+        raise ValueError(
+            f"not a '{_FORMAT}' file — use File → Export identified model to create one"
+        )
+    version = int(data.get("version", 0))
+    if version > _VERSION:
+        raise ValueError(f"model file version {version} is newer than supported ({_VERSION})")
+    params = data.get("params") or {}
+    if not params:
+        raise ValueError("model file contains no parameters")
+    if not data.get("method") or not data.get("structure"):
+        raise ValueError("model file is missing method or structure")
+    return ModelRecord(
+        method=str(data["method"]),
+        structure=dict(data["structure"]),
+        params={name: float(p["value"]) for name, p in params.items()},
+        param_meta={
+            name: {"unit": p.get("unit", ""), "description": p.get("description", "")}
+            for name, p in params.items()
+        },
+    )
 
 

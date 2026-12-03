@@ -90,6 +90,11 @@ pandas-HDF5 import).
    identification (training) data and a `main()` that re-runs the model on
    the training windows, prints per-window RMSE/bias and writes a
    measured-vs-simulated comparison CSV. Zero sysidwb dependency.
+   **File → Import identified model** loads such a JSON back: the model
+   appears in the report and — when data and windows are present — is
+   re-simulated on the *current* windows (overlay + recomputed metrics).
+   Current settings are left untouched; loading a session remains the way
+   to restore the full context (roles, windows, settings).
 6. **Settings → Preferences**: theme (dark/light), curve line width, window
    edge width, model-overlay color, window color and the curve color cycle —
    persisted to the user config file (`~/.config/sysidwb/preferences.json`),
@@ -110,6 +115,7 @@ pandas-HDF5 import).
 | export | chunks | one CSV/HDF5 per window, wide format, ZOH grid + `chunks_manifest.json` |
 | export | session | `.json` (+ optional `.h5` embedded data) |
 | export | model | JSON (structure, params+units, settings, windows) or standalone numpy-only Python (f + embedded training data + comparison main) |
+| import | model | exported JSON → report + re-simulation on the current windows |
 
 ## Architecture — three pipelines
 
@@ -198,7 +204,7 @@ the session file.
 ## Tests
 
 ```bash
-pytest   # 99 tests, headless
+pytest   # 104 tests, headless
 ```
 
 Synthetic RC systems with known `C/U/H/η` are recovered within tolerance

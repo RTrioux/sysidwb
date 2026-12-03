@@ -126,7 +126,10 @@ class SessionIO:
                 sims=sims,
                 params=model.params,
                 structure=record.structure,
-                warnings=list(build.warnings),
+                warnings=list(build.warnings) + [
+                    f"model replayed on {len(build.chunks)} window(s) of the "
+                    "current data — metrics recomputed, not from the original fit"
+                ],
             )
             self.win.last_chunks = build.chunks
             self.win.report_dock.show_result(result, build.chunks)

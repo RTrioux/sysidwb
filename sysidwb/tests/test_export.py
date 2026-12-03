@@ -114,3 +114,54 @@ def test_python_export_is_standalone(tmp_path):
     assert np.allclose(
         namespace["f"](y[0], [power[0]], []), y[1], atol=1e-9
     )
+
+
+def test_model_json_roundtrip(tmp_path):
+    """Export → import: the ModelRecord survives a JSON round-trip."""
+
+    from sysidwb.identify.export import export_model_json, load_model_json
+
+    record = _record()
+    path = export_model_json(tmp_path / "model.json", _payload())
+    loaded = load_model_json(path)
+    assert loaded.method == record.method
+    assert loaded.structure == record.structure
+    assert loaded.params == record.params
+    assert loaded.param_meta["C_zone0"]["unit"] == "J/K"
+    # the record rebuilds into a working model via the registry
+    from sysidwb.identify.registry import get_method
+
+    model = get_method(loaded.method).rebuild(loaded.structure, loaded.params)
+    t = np.arange(10.0) * 300
+    y = model.simulate(np.array([19.0]), np.zeros((10, 1)), np.empty((10, 0)), t)
+    assert y.shape == (10, 1)
+
+
+def test_load_model_json_rejects_bad_files(tmp_path):
+    import json
+
+    import pytest
+
+    from sysidwb.identify.export import load_model_json
+
+    # not a model file at all
+    bad = tmp_path / "bad.json"
+    bad.write_text(json.dumps({"hello": "world"}), encoding="utf-8")
+    with pytest.raises(ValueError, match="sysidwb-model"):
+        load_model_json(bad)
+    # version from the future
+    future = tmp_path / "future.json"
+    future.write_text(
+        json.dumps({"format": "sysidwb-model", "version": 99, "params": {"a": 1.0}}),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="newer"):
+        load_model_json(future)
+    # right format but empty / incomplete
+    empty = tmp_path / "empty.json"
+    empty.write_text(
+        json.dumps({"format": "sysidwb-model", "version": 1, "params": {}}),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="no parameters"):
+        load_model_json(empty)

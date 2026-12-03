@@ -900,3 +900,83 @@ def test_kinds_survive_overlap_and_resize(qt_app):
     window = next(w for w in win.model.windows() if w.id == wid)
     assert window.kind == "testing"
     assert (window.start, window.end) == (t0 + 1200, t0 + 3000)
+
+
+def test_import_model_dialog(qt_app, tmp_path, monkeypatch):
+    """File → Import identified model: record restored, replay on current data."""
+    import json
+
+    from PyQt6.QtWidgets import QMessageBox
+
+    from sysidwb.gui import model_io
+
+    def _fake_open(*_args, **_kwargs):
+        return (str(model_file), "Model JSON (*.json)")
+
+    def _no_critical(*_args, **_kwargs):  # any critical box = test failure
+        raise AssertionError("import must not raise a critical dialog")
+
+    monkeypatch.setattr(model_io.QFileDialog, "getOpenFileName", staticmethod(_fake_open))
+    monkeypatch.setattr(QMessageBox, "critical", staticmethod(_no_critical))
+
+    # a valid exported model matching _mini_import's roles (1y/1u/1d)
+    structure = {"nz": 1, "nu": 1, "nd": 1, "input_zones": [[0]], "outdoor_index": 0}
+    payload = {
+        "format": "sysidwb-model",
+        "version": 1,
+        "method": "greybox-rc-output-error",
+        "structure": structure,
+        "params": {
+            "C_zone0": {"value": 2.0e6, "unit": "J/K", "description": "capacitance"},
+            "U_zone0": {"value": 25.0, "unit": "W/K", "description": "envelope"},
+            "eta_input0_zone0": {"value": 1.0, "unit": "-", "description": "gain"},
+        },
+    }
+    model_file = tmp_path / "model.json"
+    model_file.write_text(json.dumps(payload), encoding="utf-8")
+
+    # 1) with data + a window: the model is replayed on the current data
+    win = _make_window(qt_app)
+    win.apply_import(_mini_import())
+    t0 = win.series[0].t_start
+    win.model.add(t0, t0 + 3600)
+    model_io.import_model_dialog(win)
+    assert win.record is not None
+    assert win.record.method == "greybox-rc-output-error"
+    result = win.report_dock._result
+    assert result is not None and result.params
+    assert result.sims and all(s.shape[0] > 1 for s in result.sims.values())
+    assert any("replayed" in w for w in result.warnings)
+
+    # 2) without data: parameters shown, hint in the notes
+    bare = _make_window(qt_app)
+    model_io.import_model_dialog(bare)
+    assert bare.record is not None
+    result = bare.report_dock._result
+    assert result is not None and result.params
+    assert not result.sims
+    assert any("load data" in w.lower() for w in result.warnings)
+
+    # 3) a file that is not a model: clear error, record untouched
+    bad_file = tmp_path / "bad.json"
+    bad_file.write_text(json.dumps({"nope": 1}), encoding="utf-8")
+
+    def _bad_open(*_args, **_kwargs):
+        return (str(bad_file), "Model JSON (*.json)")
+
+    monkeypatch.setattr(model_io.QFileDialog, "getOpenFileName", staticmethod(_bad_open))
+    calls = []
+    monkeypatch.setattr(
+        QMessageBox, "critical",
+        staticmethod(lambda *a, **k: calls.append(a)),
+    )
+    fresh = _make_window(qt_app)
+    fresh.apply_import(_mini_import())
+    model_io.import_model_dialog(fresh)
+    assert fresh.record is None and calls
+
+
+def test_import_model_menu_action(qt_app):
+    win = _make_window(qt_app)
+    assert "import_model" in win.act
+    assert "export_model" in win.act  # still there after the module rename
