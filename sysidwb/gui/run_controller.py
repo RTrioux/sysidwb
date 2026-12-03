@@ -69,6 +69,25 @@ class RunController:
             return True
         return box.clickedButton() is assume
 
+    # ---------------------------------------------------------------- simulate
+    def simulate(self) -> None:
+        """Simulate the current/imported model on the current windows (no fit)."""
+        if self.win.record is None:
+            QMessageBox.information(
+                self.win, "Simulate",
+                "No model yet — run an identification (F5) or import one "
+                "(File → Import identified model).",
+            )
+            return
+        if not self.win.series:
+            QMessageBox.information(
+                self.win, "Simulate",
+                "Import data first — the model is simulated on the loaded signals.",
+            )
+            return
+        self.win.sessions.replay_model(self.win.record)
+        self.win.status("model simulated on the current windows (no identification run)")
+
     # -------------------------------------------------------------------- run
     def run(self) -> None:
         """Start identification in a worker thread with visible progress."""

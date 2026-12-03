@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
-__all__ = ["export_model_dialog", "import_model_dialog"]
+__all__ = ["export_model_dialog", "import_model_dialog", "import_model_from", "is_model_file"]
 
 
 def export_model_dialog(win) -> None:
@@ -48,8 +48,32 @@ def export_model_dialog(win) -> None:
     win.status(f"model exported to {out}")
 
 
+def is_model_file(path: str) -> bool:
+    """True if ``path`` is an exported sysidwb model JSON (cheap sniff)."""
+    import json as _json
+
+    if not str(path).lower().endswith(".json"):
+        return False
+    try:
+        with open(path, encoding="utf-8") as fh:
+            return _json.load(fh).get("format") == "sysidwb-model"
+    except (OSError, ValueError):
+        return False
+
+
 def import_model_dialog(win) -> None:
-    """File → Import identified model: load a previously exported model.
+    """File → Import identified model: pick a file, then :func:`import_model_from`."""
+    from PyQt6.QtWidgets import QFileDialog
+
+    path, _ = QFileDialog.getOpenFileName(
+        win, "Import identified model", "", "Model JSON (*.json);;All files (*)"
+    )
+    if path:
+        import_model_from(win, path)
+
+
+def import_model_from(win, path: str) -> None:
+    """Load a previously exported model from ``path``.
 
     Restores the model (method, structure, parameters), shows it in the
     report and — when data and windows are available — re-simulates it on
@@ -57,16 +81,11 @@ def import_model_dialog(win) -> None:
     pre-processing settings are left untouched; a session load remains the
     way to restore the full context.
     """
-    from PyQt6.QtWidgets import QFileDialog, QMessageBox
+    from PyQt6.QtWidgets import QMessageBox
 
     from sysidwb.identify.export import load_model_json
     from sysidwb.identify.registry import UnknownMethodError, available_methods, get_method
 
-    path, _ = QFileDialog.getOpenFileName(
-        win, "Import identified model", "", "Model JSON (*.json);;All files (*)"
-    )
-    if not path:
-        return
     try:
         record = load_model_json(path)
         get_method(record.method)  # unknown method fails here, with a clear message

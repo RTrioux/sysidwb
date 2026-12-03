@@ -41,10 +41,12 @@ pandas-HDF5 import).
      panel follows the resize live; dragging **inside** a window pans the
      signals (the window never moves); clicking a window selects it,
      clicking **outside** every window deselects it;
-   - **Select window** tool (vertical strip, dock button next to "Add at
-     view", `W`, or right-click): drag on the plots to select a new window;
-     the tool also respects window edges — press near an edge (cursor ↔)
-     to resize it instead of drawing a new window;
+   - **Window-drawing tools** (vertical strip buttons `I` / `T`, menu, or
+     right-click): drag on the plots to draw an **identification** (`I`) or
+     **testing** (`T`) window; once the window is drawn the tool **returns
+     to pan automatically** (as do `Esc` or clicking the tool again). The
+     tools also respect window edges — press near an edge (cursor ↔) to
+     resize it instead of drawing a new window;
    - `Del` removes the selected window; overlapping/touching windows merge
      automatically; edits are undoable (`Ctrl+Z`/`Ctrl+Y`);
    - with no window, the whole loaded range is used;
@@ -94,7 +96,12 @@ pandas-HDF5 import).
    appears in the report and — when data and windows are present — is
    re-simulated on the *current* windows (overlay + recomputed metrics).
    Current settings are left untouched; loading a session remains the way
-   to restore the full context (roles, windows, settings).
+   to restore the full context (roles, windows, settings). Picking a model
+   JSON in **File → Import data** (`Ctrl+I`) is also routed to the model
+   import, so the two dialogs accept the same files.
+   **Identification → Simulate model** (`F6`): re-simulate the
+   current/imported model on the current windows — overlay and metrics —
+   **without running a new identification**.
 6. **Settings → Preferences**: theme (dark/light), curve line width, window
    edge width, model-overlay color, window color and the curve color cycle —
    persisted to the user config file (`~/.config/sysidwb/preferences.json`),

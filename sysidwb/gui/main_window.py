@@ -75,6 +75,7 @@ class MainWindow(QMainWindow):
 
         self._build_actions()
         self.window_dock.attach_tool_action(self.act["select_window"])
+        self.window_dock.attach_tool_action(self.act["select_test_window"])
         self._connect()
         self.status("Import data (Ctrl+I) to get started.")
 
@@ -97,6 +98,8 @@ class MainWindow(QMainWindow):
         self.window_dock.sig_clear_all.connect(self.model.clear)
         self.window_dock.sig_zoom_to.connect(self.stack.set_x_range)
         self.stack.sig_deselect.connect(lambda: self.model.select(None))
+        # after drawing a window, leave the window-add mode (back to pan)
+        self.stack.sig_draw_finished.connect(self._on_window_drawn)
 
     def _build_actions(self) -> None:
         from sysidwb.gui.menus import build_actions
@@ -109,6 +112,12 @@ class MainWindow(QMainWindow):
             self, "Import data", "", "Data (*.csv *.h5 *.hdf5 *.json);;All files (*)"
         )
         if not path:
+            return
+        # a model export picked in the data import becomes a model import
+        from sysidwb.gui.model_io import import_model_from, is_model_file
+
+        if is_model_file(path):
+            import_model_from(self, path)
             return
         try:
             result = import_file(path)
@@ -173,6 +182,13 @@ class MainWindow(QMainWindow):
 
     def _series(self, name: str) -> TimeSeries | None:
         return next((s for s in self.series if s.name == name), None)
+
+    def _on_window_drawn(self, x0: float, x1: float) -> None:
+        """A window drawn with a select tool: return to pan right after."""
+        if abs(x1 - x0) <= 0:
+            return  # degenerate drag: no window was added
+        for key in ("select_window", "select_test_window"):
+            self.act[key].setChecked(False)
 
     # ------------------------------------------------------------- model wiring
     def _edit_wiring(self) -> None:

@@ -48,7 +48,12 @@ def build_actions(win) -> dict[str, QAction]:
     act["redo"].setShortcut(QKeySequence("Ctrl+Y"))
     act["run"] = make_action(
         win, "&Run identification", win.runs.run, shortcut="F5",
-        tooltip="Fit the model on the selected windows",
+        tooltip="Fit the model on the identification windows",
+    )
+    act["simulate"] = make_action(
+        win, "&Simulate model", win.runs.simulate, shortcut="F6",
+        tooltip="Simulate the current/imported model on the current windows "
+        "(no identification run)",
     )
     act["settings"] = make_action(
         win, "S&ettings…", win._edit_settings,
@@ -74,12 +79,24 @@ def build_actions(win) -> dict[str, QAction]:
         tooltip="Fit all series horizontally",
     )
     act["select_window"] = make_action(
-        win, "Select &window", None, checkable=True,
-        tooltip="Tool: drag on the plots to select a time window (W). "
-                "Esc or click again to return to pan.",
+        win, "Select &identification window", None, checkable=True,
+        tooltip="Tool: drag on the plots to draw an identification window (I). "
+                "Esc, click again, or draw a window to return to pan.",
     )
-    act["select_window"].setShortcut(QKeySequence("W"))
-    act["select_window"].toggled.connect(win.stack.set_select_mode)
+    act["select_window"].setShortcut(QKeySequence("I"))
+    act["select_window"].toggled.connect(
+        lambda checked: win.stack.set_select_mode(checked, "identification")
+    )
+    act["select_test_window"] = make_action(
+        win, "Select &testing window", None, checkable=True,
+        tooltip="Tool: drag on the plots to draw a testing window (T) — the "
+                "model is evaluated there, never trained. Esc, click again, "
+                "or draw a window to return to pan.",
+    )
+    act["select_test_window"].setShortcut(QKeySequence("T"))
+    act["select_test_window"].toggled.connect(
+        lambda checked: win.stack.set_select_mode(checked, "testing")
+    )
     act["zoom_in"] = make_action(
         win, "Zoom in &X", None, checkable=True,
         tooltip="Tool: drag to rubber-band the zoom range; a single click "
@@ -116,23 +133,26 @@ def build_actions(win) -> dict[str, QAction]:
     act["theme"].toggled.connect(win._toggle_theme)
     QShortcut(QKeySequence("Del"), win).activated.connect(win._remove_selected)
 
-    # the two tools are mutually exclusive but each stays independently
+    # the tools are mutually exclusive but each stays independently
     # *uncheckable by clicking it again* (an exclusive QActionGroup would
     # forbid that — clicking the checked tool would do nothing).
-    def _toggle_pair(name: str):
+    _tools = ("select_window", "select_test_window", "zoom_in")
+
+    def _uncheck_others(name: str):
         def handler(checked: bool) -> None:
             if checked:
-                other = "zoom_in" if name == "select_window" else "select_window"
-                act[other].setChecked(False)
+                for other in _tools:
+                    if other != name:
+                        act[other].setChecked(False)
 
         return handler
 
-    act["select_window"].toggled.connect(_toggle_pair("select_window"))
-    act["zoom_in"].toggled.connect(_toggle_pair("zoom_in"))
+    for _name in _tools:
+        act[_name].toggled.connect(_uncheck_others(_name))
 
     def _esc_to_pan() -> None:
-        act["select_window"].setChecked(False)
-        act["zoom_in"].setChecked(False)
+        for _name in _tools:
+            act[_name].setChecked(False)
 
     QShortcut(QKeySequence("Esc"), win).activated.connect(_esc_to_pan)
 
@@ -146,12 +166,14 @@ def build_actions(win) -> dict[str, QAction]:
     add_menu(bar, "&Edit", [act["undo"], act["redo"]])
     add_menu(
         bar, "&Identification",
-        [act["run"], act["wiring"], act["settings"], act["export"], act["export_model"]],
+        [act["run"], act["simulate"], act["wiring"], act["settings"],
+         act["export"], act["export_model"]],
     )
     add_menu(
         bar, "&View",
         [
-            act["select_window"], act["zoom_in"], act["zoom_out"],
+            act["select_window"], act["select_test_window"], act["zoom_in"],
+            act["zoom_out"],
             act["zoom_in_y"], act["zoom_out_y"], act["fit_y"],
             act["reset_zoom"], act["add_panel"], act["remove_panel"], act["theme"], "-",
             *[win.docks[name].toggleViewAction() for name in win.docks],
@@ -180,7 +202,8 @@ def build_tool_strip(win) -> QToolBar:
     # (label, action) — buttons share the action state (checkable too)
     buttons = [
         ("Run", win.act["run"]),
-        ("Win", win.act["select_window"]),
+        ("I", win.act["select_window"]),
+        ("T", win.act["select_test_window"]),
         ("X+", win.act["zoom_in"]),
         ("X−", win.act["zoom_out"]),
         ("Y+", win.act["zoom_in_y"]),
@@ -236,6 +259,7 @@ def build_context_menu(win) -> QMenu:
     menu.addAction(win.act["toggle_kind"])
     menu.addSeparator()
     menu.addAction(win.act["select_window"])
+    menu.addAction(win.act["select_test_window"])
     menu.addAction(win.act["zoom_in"])
     menu.addAction(win.act["zoom_out"])
     menu.addAction(win.act["zoom_in_y"])

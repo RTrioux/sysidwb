@@ -7,7 +7,7 @@ from PyQt6.QtCore import QObject
 
 from sysidwb.gui.plot_stack import PlotStack
 from sysidwb.gui.window_manager import GWindow, WindowsModel
-from sysidwb.gui.window_region import BRUSH, HOVER, WindowRegion
+from sysidwb.gui.window_region import BRUSH, BRUSH_TEST, HOVER, WindowRegion
 
 __all__ = ["WindowOverlay"]
 
@@ -101,9 +101,11 @@ class WindowOverlay(QObject):
 
     # --------------------------------------------------------------- draw tool
     def _draw_started(self, x0: float) -> None:
+        testing = getattr(self._stack, "_draw_kind", "identification") == "testing"
+        brush = BRUSH_TEST if testing else BRUSH
         for panel in self._stack.panels:
             item = pg.LinearRegionItem(values=(x0, x0), orientation="vertical", movable=False)
-            item.setBrush(pg.mkBrush(*BRUSH))
+            item.setBrush(pg.mkBrush(*brush))
             for line in item.lines:  # LinearRegionItem has no setPen: style the lines
                 line.setPen(pg.mkPen(HOVER, width=1))
             item.setZValue(-5)
@@ -121,7 +123,8 @@ class WindowOverlay(QObject):
                 if item in panel.item.items:
                     panel.item.removeItem(item)
         self._temp.clear()
-        self._model.add(min(x0, x1), max(x0, x1))
+        kind = getattr(self._stack, "_draw_kind", "identification")
+        self._model.add(min(x0, x1), max(x0, x1), kind)
 
     def key_delete(self) -> bool:
         """Delete the selected window (called from the main window shortcut)."""

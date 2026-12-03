@@ -37,6 +37,7 @@ class PlotStack(QWidget):
         super().__init__(parent)
         self.panels: list[Panel] = []
         self._select_mode = False
+        self._draw_kind = "identification"
         self._zoom_mode = False
         self._context_menu = None
         self._overlays: dict[str, list[tuple[np.ndarray, np.ndarray]]] = {}
@@ -207,9 +208,14 @@ class PlotStack(QWidget):
                 axis.tz = tz
 
     # ------------------------------------------------------------------- modes
-    def set_select_mode(self, active: bool) -> None:
-        """Select-window tool: left-drag draws a time window. Off = pan."""
+    def set_select_mode(self, active: bool, kind: str = "identification") -> None:
+        """Select-window tool: left-drag draws a time window. Off = pan.
+
+        ``kind``: "identification" or "testing" — the kind drawn windows
+        get (the temporary rubber band shows the matching color).
+        """
         self._select_mode = active
+        self._draw_kind = kind
         for panel in self.panels:
             panel.viewbox.select_mode = active
             panel.set_cursor(Qt.CursorShape.CrossCursor if active else None)

@@ -518,7 +518,7 @@ def test_context_menu_and_tool_strip(qt_app):
     strip = win.centralWidget().findChild(QToolBar, "tools_strip")
     assert strip is not None
     texts = {b.text() for b in strip.findChildren(QToolButton)}
-    assert {"X+", "X−", "Y+", "Y−", "FitY", "Win"} <= texts
+    assert {"X+", "X−", "Y+", "Y−", "FitY", "I", "T"} <= texts
 
 
 def test_click_empty_area_deselects(qt_app):
@@ -980,3 +980,124 @@ def test_import_model_menu_action(qt_app):
     win = _make_window(qt_app)
     assert "import_model" in win.act
     assert "export_model" in win.act  # still there after the module rename
+
+
+def test_select_tools_shortcuts_kinds_and_auto_exit(qt_app):
+    """'I'/'T' draw tools: shortcuts, drawn kinds, exclusivity, auto-exit."""
+    win = _make_window(qt_app)
+    win.apply_import(_mini_import())
+    assert win.act["select_window"].shortcut().toString() == "I"
+    assert win.act["select_test_window"].shortcut().toString() == "T"
+
+    # 'T' tool active: a drawn window becomes a TESTING window,
+    # and the tool exits right after the draw (back to pan)
+    win.act["select_test_window"].setChecked(True)
+    assert win.stack.panels[0].viewbox.select_mode is True
+    t0 = win.series[0].t_start
+    win.stack.sig_draw_finished.emit(t0, t0 + 1500.0)
+    QApplication.processEvents()
+    windows = win.model.windows()
+    assert len(windows) == 1 and windows[0].kind == "testing"
+    assert win.act["select_test_window"].isChecked() is False  # auto-exit
+    assert win.stack.panels[0].viewbox.select_mode is False
+
+    # 'I' tool: drawn window is identification, also exits after the draw
+    win.act["select_window"].setChecked(True)
+    win.stack.sig_draw_finished.emit(t0 + 2000.0, t0 + 3500.0)
+    QApplication.processEvents()
+    kinds = sorted(w.kind for w in win.model.windows())
+    assert kinds == ["identification", "testing"]
+    assert win.act["select_window"].isChecked() is False
+
+    # the three tools are mutually exclusive
+    win.act["select_window"].setChecked(True)
+    win.act["zoom_in"].setChecked(True)
+    assert win.act["select_window"].isChecked() is False
+    win.act["select_test_window"].setChecked(True)
+    assert win.act["zoom_in"].isChecked() is False
+    assert win.act["select_test_window"].isChecked() is True
+
+
+def test_simulate_action_replays_model(qt_app, monkeypatch):
+    """F6: simulate the current model on the current windows (no fit)."""
+    import json
+
+    from PyQt6.QtWidgets import QMessageBox
+
+    from sysidwb.gui import model_io
+
+    # no model yet -> information dialog, nothing happens
+    win = _make_window(qt_app)
+    win.apply_import(_mini_import())
+    infos = []
+    monkeypatch.setattr(QMessageBox, "information", staticmethod(lambda *a, **k: infos.append(a)))
+    win.runs.simulate()
+    assert infos and win.report_dock._result is None
+
+    # a model + data + windows -> replay: report, sims, overlay
+    payload = {
+        "format": "sysidwb-model", "version": 1, "method": "greybox-rc-output-error",
+        "structure": {"nz": 1, "nu": 1, "nd": 1, "input_zones": [[0]],
+                      "outdoor_index": 0},
+        "params": {
+            "C_zone0": {"value": 2.0e6, "unit": "J/K", "description": "c"},
+            "U_zone0": {"value": 25.0, "unit": "W/K", "description": "u"},
+            "eta_input0_zone0": {"value": 1.0, "unit": "-", "description": "g"},
+        },
+    }
+    import tempfile
+    from pathlib import Path
+
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "model.json"
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        model_io.import_model_from(win, str(path))
+    assert win.record is not None
+    t0 = win.series[0].t_start
+    win.model.add(t0, t0 + 3600)
+    win.runs.simulate()
+    result = win.report_dock._result
+    assert result is not None and result.sims
+    assert any("simulated on the current windows" in w or "replayed" in w
+               for w in result.warnings)
+
+
+def test_data_import_routes_model_files(qt_app, tmp_path, monkeypatch):
+    """Ctrl+I on an exported model JSON imports the model, not an error."""
+    import json
+
+    from sysidwb.core.importer import ImportResult
+
+    payload = {
+        "format": "sysidwb-model", "version": 1, "method": "greybox-rc-output-error",
+        "structure": {"nz": 1, "nu": 1, "nd": 1, "input_zones": [[0]],
+                      "outdoor_index": 0},
+        "params": {
+            "C_zone0": {"value": 2.0e6, "unit": "J/K", "description": "c"},
+            "U_zone0": {"value": 25.0, "unit": "W/K", "description": "u"},
+            "eta_input0_zone0": {"value": 1.0, "unit": "-", "description": "g"},
+        },
+    }
+    model_file = tmp_path / "model.json"
+    model_file.write_text(json.dumps(payload), encoding="utf-8")
+
+    import sysidwb.gui.main_window as mw
+
+    monkeypatch.setattr(
+        mw.QFileDialog, "getOpenFileName",
+        staticmethod(lambda *a, **k: (str(model_file), "Data (*.csv)")),
+    )
+    win = _make_window(qt_app)
+    win._import_data()  # no data loaded at all: must NOT raise 'schema'
+    assert win.record is not None
+    assert win.report_dock._result is not None
+    assert win.series == []  # data import was not attempted
+
+    # and the headless importer gives a clear message for non-table JSONs
+    import pytest
+
+    from sysidwb.core.importer import import_file
+
+    with pytest.raises(ValueError, match="Import identified model"):
+        import_file(model_file)
+    del ImportResult

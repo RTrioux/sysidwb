@@ -121,8 +121,12 @@ def _import_long_csv(path: Path, warnings: list[str]) -> list[TimeSeries]:
 def _import_json(path: Path, warnings: list[str]) -> list[TimeSeries]:
     try:
         df = pd.read_json(path, orient="table")
-    except ValueError as exc:  # not a table-orient json
-        raise ImportError_(f"{path.name}: invalid JSON table ({exc})") from exc
+    except (ValueError, KeyError, TypeError) as exc:
+        # pandas raises KeyError('schema') for non-table JSONs (e.g. model exports)
+        raise ValueError(
+            f"{path}: not a pandas 'table' JSON export ({exc}). "
+            "If this is an exported model, use File → Import identified model."
+        ) from exc
     if isinstance(df.index.dtype, pd.DatetimeTZDtype) or "index" in str(df.index.name or ""):
         df = df.reset_index()
     time_col = _find_time_column(df)
