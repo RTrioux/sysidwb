@@ -167,6 +167,7 @@ def build_actions(win) -> dict[str, QAction]:
     def _esc_to_pan() -> None:
         for _name in _tools:
             act[_name].setChecked(False)
+        win._deselect_all()
 
     QShortcut(QKeySequence("Esc"), win).activated.connect(_esc_to_pan)
 

@@ -10,12 +10,28 @@ independent of time windows and model overlays.
 from __future__ import annotations
 
 import pyqtgraph as pg
+from PyQt6.QtCore import QObject, Qt, pyqtSignal
 
 from sysidwb.core.series import TimeSeries
+from sysidwb.gui.theme import highlight_pen_color
 
 __all__ = ["CursorManager", "CURSOR_COLOR"]
 
 CURSOR_COLOR = "#dddddd"  # neutral, distinct from roles and the overlay
+SELECTED_FILL = (255, 212, 59, 110)  # selected readout background (theme accent)
+
+
+class CursorLine(pg.InfiniteLine):
+    """A cursor's line on one panel: draggable, click selects the cursor."""
+
+    sig_clicked = pyqtSignal(object)  # the owning _Cursor
+
+    def mouseClickEvent(self, ev):  # noqa: N802 (pyqtgraph API)
+        if ev.button() == Qt.MouseButton.LeftButton and self.cursor is not None:
+            ev.accept()
+            self.sig_clicked.emit(self.cursor)
+        else:
+            super().mouseClickEvent(ev)
 
 
 class _Cursor:
@@ -25,20 +41,23 @@ class _Cursor:
         self.stack = stack
         self.x = float(x)
         self._syncing = False  # re-entrancy guard for cross-panel drag sync
-        self.lines: dict[int, pg.InfiniteLine] = {}       # id(panel) -> line
+        self.selected = False
+        self.lines: dict[int, CursorLine] = {}        # id(panel) -> line
         self.labels: dict[int, pg.TextItem] = {}          # id(panel) -> readout
         for panel in stack.panels:
             self._attach(panel)
 
     # ----------------------------------------------------------------- pieces
     def _attach(self, panel) -> None:
-        line = pg.InfiniteLine(
+        line = CursorLine(
             pos=self.x, angle=90, movable=True,
-            pen=pg.mkPen(CURSOR_COLOR, width=1, style=pg.QtCore.Qt.PenStyle.DashLine),
+            pen=pg.mkPen(CURSOR_COLOR, width=1, style=Qt.PenStyle.DashLine),
             hoverPen=pg.mkPen(CURSOR_COLOR, width=2),
         )
-        line.cursor = self  # back-reference for the drag handler
+        line.cursor = self  # back-reference for the click/drag handlers
+        line.setZValue(15)  # above window regions, below nothing interactive
         line.sigPositionChanged.connect(self._on_line_moved)
+        line.sig_clicked.connect(self.stack.cursors._on_clicked)
         panel.item.addItem(line)
         label = pg.TextItem(anchor=(0.0, 0.0), fill=(0, 0, 0, 150))
         label.setZValue(20)
@@ -46,6 +65,20 @@ class _Cursor:
         self.lines[id(panel)] = line
         self.labels[id(panel)] = label
         self._update_panel(panel)
+
+    def set_selected(self, selected: bool) -> None:
+        """Visual selection: solid accent line + accented readout fill."""
+        self.selected = selected
+        color = highlight_pen_color() if selected else CURSOR_COLOR
+        style = Qt.PenStyle.SolidLine if selected else Qt.PenStyle.DashLine
+        width = 2.0 if selected else 1.0
+        for line in self.lines.values():
+            line.setPen(pg.mkPen(color, width=width, style=style))
+            line.setHoverPen(pg.mkPen(color, width=width + 1.0))
+        fill = SELECTED_FILL if selected else (0, 0, 0, 150)
+        for label in self.labels.values():
+            label.fill = pg.mkBrush(*fill)
+            label.update()
 
     def detach(self) -> None:
         for panel in list(self.stack.panels):
@@ -107,12 +140,42 @@ class _Cursor:
         label.setPos(self.x, top)
 
 
-class CursorManager:
-    """Owns the cursors of one :class:`~sysidwb.gui.plot_stack.PlotStack`."""
+class CursorManager(QObject):
+    """Owns the cursors of one :class:`~sysidwb.gui.plot_stack.PlotStack`.
 
-    def __init__(self, stack) -> None:
+    At most one cursor is *selected* (click its line); selection is
+    exclusive with time-window selection and is what ``Del`` removes.
+    """
+
+    sig_selection_changed = pyqtSignal(object)  # selected _Cursor | None
+
+    def __init__(self, stack, parent: QObject | None = None) -> None:
+        super().__init__(parent)
         self.stack = stack
         self.cursors: list[_Cursor] = []
+        self.selected: _Cursor | None = None
+
+    # -------------------------------------------------------------- selection
+    def select(self, cursor: _Cursor | None) -> None:
+        """Select one cursor (or None); restyles and notifies once."""
+        if cursor is not None and cursor not in self.cursors:
+            cursor = None
+        if cursor is self.selected:
+            return
+        if self.selected is not None:
+            self.selected.set_selected(False)
+        self.selected = cursor
+        if cursor is not None:
+            cursor.set_selected(True)
+        self.sig_selection_changed.emit(cursor)
+
+    def _on_clicked(self, cursor: _Cursor) -> None:
+        self.select(None if cursor is self.selected else cursor)
+
+    def _after_remove(self, cursor: _Cursor) -> None:
+        if self.selected is cursor:
+            self.selected = None
+            self.sig_selection_changed.emit(None)
 
     # ------------------------------------------------------------------- add
     def add(self, x: float) -> int:
@@ -120,7 +183,14 @@ class CursorManager:
         cursor = _Cursor(x, self.stack)
         cursor.refresh()
         self.cursors.append(cursor)
+        self.select(cursor)
         return len(self.cursors) - 1
+
+    def remove(self, cursor: _Cursor) -> None:
+        """Remove one cursor (deselects it first)."""
+        cursor.detach()
+        self.cursors.remove(cursor)
+        self._after_remove(cursor)
 
     def attach_panel(self, panel) -> None:
         """Show every existing cursor on a newly added panel."""
@@ -138,8 +208,7 @@ class CursorManager:
         if not self.cursors:
             return False
         best = min(self.cursors, key=lambda c: abs(c.x - float(x)))
-        best.detach()
-        self.cursors.remove(best)
+        self.remove(best)
         return True
 
     def clear(self) -> int:
@@ -148,6 +217,10 @@ class CursorManager:
             cursor.detach()
         n = len(self.cursors)
         self.cursors.clear()
+        had_selection = self.selected is not None
+        self.selected = None
+        if had_selection:
+            self.sig_selection_changed.emit(None)
         return n
 
     # ------------------------------------------------------------------ state

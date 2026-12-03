@@ -47,7 +47,7 @@ pandas-HDF5 import).
      to pan automatically** (as do `Esc` or clicking the tool again). The
      tools also respect window edges — press near an edge (cursor ↔) to
      resize it instead of drawing a new window;
-   - `Del` removes the selected window; overlapping/touching windows merge
+   - `Del` removes the selected window (or cursor — see below); overlapping/touching windows merge
      automatically; edits are undoable (`Ctrl+Z`/`Ctrl+Y`);
    - with no window, the whole loaded range is used;
    - **every window is *identification* or *testing*** (default:
@@ -78,8 +78,13 @@ pandas-HDF5 import).
    *Add cursor*) to drop a vertical dashed line across **all** panels;
    each panel shows the ZOH value of its plotted series along the line
    (`name: value unit`, colored per series). Drag the line on any panel
-   — it moves on every panel and the readouts follow. Right-click →
-   *Remove nearest cursor* / *Clear all cursors* (also in the View menu).
+   — it moves on every panel and the readouts follow. **Selection is
+   unified with windows**: click a cursor (it highlights in the accent
+   color, solid) or a window to select it — at most one object is
+   selected at a time; `Del` removes the selected object (cursor or
+   window); `Esc` or a click on an empty area deselects. Right-click
+   also offers *Remove nearest cursor* / *Clear all cursors* (View menu
+   too).
 5. **Identification → Run identification** (`F5`): windows are cut and resampled
    (ZOH) on a uniform grid, the model is fitted by output-error minimization in a
    worker thread — a **progress dialog appears immediately** and updates at every

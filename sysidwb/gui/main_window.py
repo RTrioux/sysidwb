@@ -97,9 +97,26 @@ class MainWindow(QMainWindow):
         self.window_dock.sig_remove_selected.connect(self._remove_selected)
         self.window_dock.sig_clear_all.connect(self.model.clear)
         self.window_dock.sig_zoom_to.connect(self.stack.set_x_range)
-        self.stack.sig_deselect.connect(lambda: self.model.select(None))
+        # one selection at a time: window XOR cursor; empty click clears both
+        self.stack.sig_deselect.connect(self._deselect_all)
+        self.stack.cursors.sig_selection_changed.connect(self._on_cursor_selected)
+        self.model.sig_selection_changed.connect(self._on_window_selected)
         # after drawing a window, leave the window-add mode (back to pan)
         self.stack.sig_draw_finished.connect(self._on_window_drawn)
+
+    # -------------------------------------------------------------- selection
+    def _deselect_all(self) -> None:
+        """Clear every selection (windows and cursors)."""
+        self.model.select(None)
+        self.stack.cursors.select(None)
+
+    def _on_cursor_selected(self, cursor) -> None:
+        if cursor is not None:
+            self.model.select(None)
+
+    def _on_window_selected(self, window) -> None:
+        if window is not None:
+            self.stack.cursors.select(None)
 
     def _build_actions(self) -> None:
         from sysidwb.gui.menus import build_actions
@@ -223,11 +240,18 @@ class MainWindow(QMainWindow):
                             "there, never trained on it")
 
     def _remove_selected(self) -> None:
+        """Del: remove the selected object — a cursor, or a window."""
+        selected_cursor = self.stack.cursors.selected
+        if selected_cursor is not None:
+            self.stack.cursors.remove(selected_cursor)
+            self.status("cursor removed")
+            return
         sel = self.model.selected()
         if sel is not None:
             self.model.remove(sel.id)
         else:
-            self.status("Select a window first (click a region or a table row).")
+            self.status("Select an object first — click a window or a cursor "
+                        "(Del removes it).")
 
     # ----------------------------------------------------------------- cursors
     def _add_cursor(self) -> None:
@@ -238,8 +262,8 @@ class MainWindow(QMainWindow):
             return
         self.stack.cursors.add(x)
         self.status(
-            "cursor added — drag the line on any panel to move it everywhere "
-            "(right-click to remove)"
+            "cursor added (selected) — drag the line to move it everywhere; "
+            "Del removes it, Esc or a click elsewhere deselects it"
         )
 
     def _remove_cursor(self) -> None:
