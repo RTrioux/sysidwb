@@ -107,11 +107,11 @@ def import_model_from(win, path: str) -> None:
             "model imported (parameters in the report) — import data "
             "to simulate and overlay it"
         )
-        win.report_dock.show_result(_imported_result(record))
+        win.report_dock.show_result(_params_only(record))
         return
     error = win.sessions.replay_model(record)
     if error:
-        win.report_dock.show_result(_imported_result(record))
+        win.report_dock.show_result(_params_only(record))
         win.status(f"model imported, but the simulation failed — {error}")
         return
     win.status(
@@ -120,20 +120,10 @@ def import_model_from(win, path: str) -> None:
     )
 
 
-def _imported_result(record) -> object:
-    """Params-only report entry (no data loaded / no replay possible)."""
-    from sysidwb.identify.base import IdentificationResult, ParamInfo
-    from sysidwb.identify.metrics import Metrics
+def _params_only(record) -> object:
+    """Report entry for an imported model that cannot be simulated here."""
+    from sysidwb.gui.presentation import params_only_result
 
-    return IdentificationResult(
-        method=record.method,
-        model=None,
-        metrics=Metrics(),
-        params={
-            k: ParamInfo(v, m.get("unit", ""), m.get("description", ""))
-            for k, v in record.params.items()
-            for m in [record.param_meta.get(k, {})]
-        },
-        structure=record.structure,
-        warnings=["model imported — load data to simulate and overlay it"],
+    return params_only_result(
+        record, ["model imported — load data to simulate and overlay it"]
     )

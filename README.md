@@ -156,7 +156,13 @@ importer ──raw──► GUI (plots, windows, roles, docks) ──windows─�
 ```
 
 - **Pipeline 1 — `sysidwb/gui/`** (PyQt6 + pyqtgraph): everything visual and all
-  session state. Never modifies raw data.
+  session state. Never modifies raw data. The main window is a thin conductor;
+  behaviour lives in small single-purpose modules: `actions.py` (QAction
+  definitions) + `menus.py` (menu/strip assembly), `selection.py` (window XOR
+  cursor selection, Del dispatch, cursor lifecycle), `run_controller.py`
+  (identification worker + progress), `session_io.py` (session open/save,
+  replay), `presentation.py` (the one report+overlay display path shared by
+  run/replay/import).
 - **Pipeline 2 — `sysidwb/preprocess/`**: pure functions. Cut windows → resample all
   signals on a common uniform grid (ZOH, per window, default 5 min) → `Chunk` objects
   with metadata. Leading NaNs are trimmed by default (policy in settings).
@@ -165,8 +171,10 @@ importer ──raw──► GUI (plots, windows, roles, docks) ──windows─�
   (`identify/output_error.py`: bounded least squares, seeded multi-start, optional
   priors). Pipelines 2 and 3 are fully headless-testable.
 
-Module layout follows the requirements (one responsibility per module, no module
-above ~250 lines, dataclasses + protocols, type hints, `ruff` clean).
+Module layout follows the requirements (one responsibility per module,
+dataclasses + protocols, type hints, `ruff` clean); the GUI tests are
+split by topic (`test_gui_import/windows/cursors/identify.py` around the
+shared `gui_common.py` helpers).
 
 ## The grey-box RC model (`greybox-rc-output-error`, default)
 

@@ -16,8 +16,9 @@ from sysidwb.core.session import (
     save_session,
     session_from_series,
 )
-from sysidwb.identify.base import IdentificationResult, ParamInfo
-from sysidwb.identify.metrics import Metrics, compute_metrics
+from sysidwb.gui.presentation import params_only_result, present_result
+from sysidwb.identify.base import IdentificationResult
+from sysidwb.identify.metrics import compute_metrics
 from sysidwb.identify.registry import get_method
 from sysidwb.identify.settings import settings_from_dict, settings_to_dict
 from sysidwb.preprocess.chunk import build_chunks
@@ -116,7 +117,6 @@ class SessionIO:
         Returns an error message, or ``None`` on success.  On failure the
         parameters are still shown in the report (partial result).
         """
-        stack = self.win.stack
         try:
             spec = get_method(record.method)
             model = spec.rebuild(record.structure, record.params)
@@ -144,28 +144,10 @@ class SessionIO:
                 ],
             )
             self.win.last_chunks = build.chunks
-            self.win.report_dock.show_result(result, build.chunks)
-            stack.clear_overlays()
-            for chunk in build.chunks:
-                sim = sims.get(chunk.index)
-                if sim is None:
-                    continue
-                for j, out in enumerate(chunk.outputs):
-                    stack.overlay_segment(out, chunk.t, sim[:, j])
+            present_result(self.win, result, build.chunks)
             return None
         except Exception as exc:  # noqa: BLE001 - partial session is still useful
             LOG.warning("model replay failed: %s", exc)
             self.win.status(f"model replay failed ({exc}) — parameters shown in report only")
-            partial = IdentificationResult(
-                method=record.method,
-                model=None,
-                metrics=Metrics(),
-                params={
-                    k: ParamInfo(v, m.get("unit", ""), m.get("description", ""))
-                    for k, v in record.params.items()
-                    for m in [record.param_meta.get(k, {})]
-                },
-                structure=record.structure,
-            )
-            self.win.report_dock.show_result(partial)
+            self.win.report_dock.show_result(params_only_result(record))
             return str(exc)

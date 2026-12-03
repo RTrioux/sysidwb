@@ -134,3 +134,13 @@ def isolated_app_data(tmp_path, monkeypatch):
     data_dir.mkdir()
     monkeypatch.setattr(runlog, "app_data_dir", lambda: data_dir)
     yield data_dir
+
+
+@pytest.fixture(autouse=True)
+def isolated_prefs(tmp_path, monkeypatch):
+    """Keep every test away from the real user config file."""
+    import sysidwb.core.preferences as preferences
+
+    monkeypatch.setattr(preferences, "config_path", lambda: tmp_path / "preferences.json")
+    preferences.set_current(preferences.Preferences())
+    yield preferences

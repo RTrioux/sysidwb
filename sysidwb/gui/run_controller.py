@@ -8,6 +8,7 @@ from PyQt6.QtWidgets import QApplication, QMessageBox, QProgressDialog
 from sysidwb.core.series import Role
 from sysidwb.core.session import ModelRecord
 from sysidwb.gui.ident_worker import IdentWorker
+from sysidwb.gui.presentation import present_result
 from sysidwb.identify.base import IdentificationResult
 
 __all__ = ["RunController"]
@@ -163,8 +164,7 @@ class RunController:
         # evaluated there, never fitted)
         for idx, sim in outcome.validation_sims.items():
             result.sims.setdefault(idx, sim)
-        self.win.report_dock.show_result(result, outcome.chunks, outcome.validation)
-        self.overlay(result, outcome.chunks)
+        present_result(self.win, result, outcome.chunks, outcome.validation)
         if outcome.validation is not None and outcome.validation.per_output:
             tested = len({m.chunk_index for m in outcome.validation.per_window})
             message = (
@@ -180,20 +180,6 @@ class RunController:
                 f"identification done in {result.elapsed_s:.1f} s — "
                 f"global RMSE {result.metrics.global_rmse:.3g}"
             )
-
-    def overlay(self, result: IdentificationResult, chunks: list) -> None:
-        """Overlay simulated outputs (dashed) on each output's panel.
-
-        One segment per window: every window shows its own simulation.
-        """
-        self.win.stack.clear_overlays()
-        for chunk in chunks:
-            sim = result.sims.get(chunk.index)
-            if sim is None:
-                continue
-            for j, out in enumerate(chunk.outputs):
-                if not self.win.stack.overlay_segment(out, chunk.t, sim[:, j]):
-                    result.warnings.append(f"output '{out}' is not plotted — overlay skipped")
 
     def _finish(self) -> None:
         self.win.act["run"].setEnabled(True)

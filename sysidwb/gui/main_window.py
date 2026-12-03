@@ -14,6 +14,7 @@ from sysidwb.gui.icon import app_icon
 from sysidwb.gui.plot_stack import PlotStack
 from sysidwb.gui.report_dock import ReportDock
 from sysidwb.gui.run_controller import RunController
+from sysidwb.gui.selection import SelectionController
 from sysidwb.gui.series_list import NEW_PANEL, SeriesDock
 from sysidwb.gui.session_io import SessionIO
 from sysidwb.gui.theme import apply_theme
@@ -63,6 +64,7 @@ class MainWindow(QMainWindow):
         self.report_dock = ReportDock()
         self.runs = RunController(self)
         self.sessions = SessionIO(self)
+        self.selection = SelectionController(self)
         self.docks = {}
         for title, dock, area in (
             ("Signals & roles", self.series_dock, Qt.DockWidgetArea.LeftDockWidgetArea),
@@ -94,34 +96,17 @@ class MainWindow(QMainWindow):
         self.series_dock.sig_panel_changed.connect(self._on_panel_changed)
         self.window_dock.sig_add_from_view.connect(self._add_window_from_view)
         self.window_dock.sig_toggle_kind.connect(self.model.toggle_kind)
-        self.window_dock.sig_remove_selected.connect(self._remove_selected)
         self.window_dock.sig_clear_all.connect(self.model.clear)
         self.window_dock.sig_zoom_to.connect(self.stack.set_x_range)
-        # one selection at a time: window XOR cursor; empty click clears both
-        self.stack.sig_deselect.connect(self._deselect_all)
-        self.stack.cursors.sig_selection_changed.connect(self._on_cursor_selected)
-        self.model.sig_selection_changed.connect(self._on_window_selected)
         # after drawing a window, leave the window-add mode (back to pan)
         self.stack.sig_draw_finished.connect(self._on_window_drawn)
 
-    # -------------------------------------------------------------- selection
-    def _deselect_all(self) -> None:
-        """Clear every selection (windows and cursors)."""
-        self.model.select(None)
-        self.stack.cursors.select(None)
-
-    def _on_cursor_selected(self, cursor) -> None:
-        if cursor is not None:
-            self.model.select(None)
-
-    def _on_window_selected(self, window) -> None:
-        if window is not None:
-            self.stack.cursors.select(None)
-
     def _build_actions(self) -> None:
-        from sysidwb.gui.menus import build_actions
+        from sysidwb.gui.actions import build_actions
+        from sysidwb.gui.menus import install_menus
 
         self.act = build_actions(self)
+        install_menus(self)
 
     # ------------------------------------------------------------------ import
     def _import_data(self) -> None:
@@ -238,44 +223,6 @@ class MainWindow(QMainWindow):
             if kind == "testing":
                 self.status("testing window added — the model will be evaluated "
                             "there, never trained on it")
-
-    def _remove_selected(self) -> None:
-        """Del: remove the selected object — a cursor, or a window."""
-        selected_cursor = self.stack.cursors.selected
-        if selected_cursor is not None:
-            self.stack.cursors.remove(selected_cursor)
-            self.status("cursor removed")
-            return
-        sel = self.model.selected()
-        if sel is not None:
-            self.model.remove(sel.id)
-        else:
-            self.status("Select an object first — click a window or a cursor "
-                        "(Del removes it).")
-
-    # ----------------------------------------------------------------- cursors
-    def _add_cursor(self) -> None:
-        """Context menu / C: add a vertical data cursor (readouts on all panels)."""
-        x = self.stack.menu_x() or self.stack.view_center_x()
-        if x is None:
-            self.status("Import data first — cursors read the plotted signals.")
-            return
-        self.stack.cursors.add(x)
-        self.status(
-            "cursor added (selected) — drag the line to move it everywhere; "
-            "Del removes it, Esc or a click elsewhere deselects it"
-        )
-
-    def _remove_cursor(self) -> None:
-        x = self.stack.menu_x() or self.stack.view_center_x()
-        if x is None or not self.stack.cursors.remove_nearest(x):
-            self.status("No cursor to remove — add one with C or the right-click menu.")
-        else:
-            self.status("cursor removed")
-
-    def _clear_cursors(self) -> None:
-        n = self.stack.cursors.clear()
-        self.status("cursors cleared" if n else "no cursor to clear")
 
     def _toggle_selected_kind(self) -> None:
         """Context menu (plot/table): flip the selected window's kind."""
