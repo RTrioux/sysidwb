@@ -162,6 +162,11 @@ def identify_arx(
     structure = {
         "nz": nz, "nu": nu, "nd": nd, "dt": dt,
         "A": A.tolist(), "Bu": Bu.tolist(), "Bd": Bd.tolist(), "c": c.tolist(),
+        # channel names: the model's contract with the data (playback binds
+        # by name before falling back to roles); ARXModel ignores them
+        "outputs": list(first.outputs),
+        "inputs": list(first.inputs),
+        "disturbs": list(first.disturbs),
     }
     model = ARXModel(structure)
     sims = {

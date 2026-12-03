@@ -94,14 +94,25 @@ pandas-HDF5 import).
    measured-vs-simulated comparison CSV. Zero sysidwb dependency.
    **File → Import identified model** loads such a JSON back: the model
    appears in the report and — when data and windows are present — is
-   re-simulated on the *current* windows (overlay + recomputed metrics).
+   re-simulated on the *current* windows (overlay + recomputed metrics;
+   if the binding to the loaded data fails, the parameters are still
+   shown and the status line says why).
    Current settings are left untouched; loading a session remains the way
    to restore the full context (roles, windows, settings). Picking a model
    JSON in **File → Import data** (`Ctrl+I`) is also routed to the model
    import, so the two dialogs accept the same files.
    **Identification → Simulate model** (`F6`): re-simulate the
    current/imported model on the current windows — overlay and metrics —
-   **without running a new identification**.
+   **without running a new identification**. Playback binds the model to
+   the data **by channel name**: exports record which series fed each
+   output/input/disturbance port, so roles do not have to be re-assigned
+   (a model identified on `temp_salon`/`power_salon`/… simulates as long
+   as series with those labels are loaded, whatever their current
+   roles). Legacy exports without channel names fall back to the
+   current roles positionally. When neither can feed the model, F6 fails
+   with an explicit dialog stating what the model expects (e.g. "2
+   outputs / 1 input / 1 disturbance") versus what is assigned — never a
+   silent empty overlay.
 6. **Settings → Preferences**: theme (dark/light), curve line width, window
    edge width, model-overlay color, window color and the curve color cycle —
    persisted to the user config file (`~/.config/sysidwb/preferences.json`),

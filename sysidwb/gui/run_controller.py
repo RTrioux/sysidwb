@@ -85,7 +85,11 @@ class RunController:
                 "Import data first — the model is simulated on the loaded signals.",
             )
             return
-        self.win.sessions.replay_model(self.win.record)
+        error = self.win.sessions.replay_model(self.win.record)
+        if error:
+            QMessageBox.critical(self.win, "Simulate failed", error)
+            self.win.status(f"simulation failed — {error}")
+            return
         self.win.status("model simulated on the current windows (no identification run)")
 
     # -------------------------------------------------------------------- run

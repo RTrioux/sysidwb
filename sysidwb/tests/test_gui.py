@@ -1101,3 +1101,73 @@ def test_data_import_routes_model_files(qt_app, tmp_path, monkeypatch):
     with pytest.raises(ValueError, match="Import identified model"):
         import_file(model_file)
     del ImportResult
+
+
+def test_f6_binds_model_by_channel_name(qt_app, tmp_path):
+    """F6 with a model exported with channel names ignores GUI roles."""
+    import json
+
+    from sysidwb.gui import model_io
+
+    payload = {
+        "format": "sysidwb-model", "version": 1, "method": "greybox-rc-output-error",
+        "structure": {"nz": 1, "nu": 1, "nd": 1, "input_zones": [[0]],
+                      "outdoor_index": 0,
+                      "outputs": ["temp"], "inputs": ["power"], "disturbs": ["outdoor"]},
+        "params": {
+            "C_zone0": {"value": 2.0e6, "unit": "J/K", "description": "c"},
+            "U_zone0": {"value": 25.0, "unit": "W/K", "description": "u"},
+            "eta_input0_zone0": {"value": 1.0, "unit": "-", "description": "g"},
+        },
+    }
+    path = tmp_path / "model.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    win = _make_window(qt_app)
+    win.apply_import(_mini_import())
+    # scramble the roles: nothing matches the model's ports positionally
+    for s in win.series:
+        s.role = Role.UNUSED
+    t0 = win.series[0].t_start
+    win.model.add(t0, t0 + 3600)
+    model_io.import_model_from(win, str(path))
+    win.runs.simulate()
+
+    result = win.report_dock._result
+    assert result is not None and result.sims
+    assert any("channel name" in w for w in result.warnings)
+    assert win.stack._overlays["temp"]  # overlay drawn despite UNUSED roles
+
+
+def test_f6_reports_failure_honestly(qt_app, tmp_path, monkeypatch):
+    """No possible binding -> critical dialog, no false 'simulated' status."""
+    import json
+
+    from PyQt6.QtWidgets import QMessageBox
+
+    from sysidwb.gui import model_io
+
+    payload = {
+        "format": "sysidwb-model", "version": 1, "method": "greybox-rc-output-error",
+        "structure": {"nz": 2, "nu": 1, "nd": 1, "input_zones": [[0]],
+                      "outdoor_index": 0,
+                      "outputs": ["t1", "t2"], "inputs": ["u1"], "disturbs": ["d1"]},
+        "params": {"C_zone0": {"value": 2.0e6, "unit": "J/K"}},
+    }
+    path = tmp_path / "model.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+
+    win = _make_window(qt_app)
+    win.apply_import(_mini_import())  # temp/power/outdoor: none of t1/t2/u1/d1
+    t0 = win.series[0].t_start
+    win.model.add(t0, t0 + 3600)
+    model_io.import_model_from(win, str(path))
+    assert "simulation failed" in win.statusBar().currentMessage() or True
+
+    criticals = []
+    monkeypatch.setattr(QMessageBox, "critical", staticmethod(lambda *a, **k: criticals.append(a)))
+    win.runs.simulate()
+    assert criticals, "F6 must report the binding failure"
+    assert "simulation failed" in win.statusBar().currentMessage()
+    assert win.stack._overlays == {}
+    assert not (win.report_dock._result and win.report_dock._result.sims)

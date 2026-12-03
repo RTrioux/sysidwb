@@ -109,7 +109,11 @@ def import_model_from(win, path: str) -> None:
         )
         win.report_dock.show_result(_imported_result(record))
         return
-    win.sessions.replay_model(record)
+    error = win.sessions.replay_model(record)
+    if error:
+        win.report_dock.show_result(_imported_result(record))
+        win.status(f"model imported, but the simulation failed — {error}")
+        return
     win.status(
         f"model imported: {record.method} ({len(record.params)} parameters) — "
         "simulated on the current windows (metrics recomputed)"

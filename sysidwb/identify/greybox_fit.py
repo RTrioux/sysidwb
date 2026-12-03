@@ -50,6 +50,20 @@ def structure_from_chunks(chunks: list) -> RCStructure:
     )
 
 
+def structure_dict(structure: RCStructure, first) -> dict:
+    """Serializable structure **with channel names** — the model's contract.
+
+    ``outputs`` / ``inputs`` / ``disturbs`` record which series fed each
+    port; playback (replay, F6, model import) binds by these names before
+    falling back to roles.  :meth:`RCStructure.from_dict` ignores them.
+    """
+    return structure.to_dict() | {
+        "outputs": list(first.outputs),
+        "inputs": list(first.inputs),
+        "disturbs": list(first.disturbs),
+    }
+
+
 def rebuild_greybox(structure: dict, values: dict[str, float]) -> RCModel:
     """Rebuild a fitted RC model from persisted structure + values."""
     return RCModel.from_values(RCStructure.from_dict(structure), values)
@@ -112,7 +126,7 @@ def identify_greybox_rc(
         metrics=compute_metrics(selected, sims),
         sims=sims,
         params=model.params,
-        structure=structure.to_dict(),
+        structure=structure_dict(structure, selected[0]),
         fit_info=info,
     )
     n_used = len(selected)

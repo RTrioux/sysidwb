@@ -6,6 +6,7 @@ from pathlib import Path
 
 from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
+from sysidwb.core.binding import resolve_playback_series
 from sysidwb.core.importer import ImportResult
 from sysidwb.core.runlog import LOG
 from sysidwb.core.session import (
@@ -101,18 +102,29 @@ class SessionIO:
             for w in session.windows:
                 self.win.model.add(w.start, w.end, w.kind)
             if session.model is not None:
-                self.replay_model(session.model)
+                error = self.replay_model(session.model)
+                if error:
+                    warnings = warnings + [f"model replay failed: {error}"]
         self.win.status("session loaded" + (" | " + "; ".join(warnings) if warnings else ""))
 
     # ------------------------------------------------------------------ replay
-    def replay_model(self, record: ModelRecord) -> None:
-        """Re-simulate the stored model on the restored windows (identical state)."""
+    def replay_model(self, record: ModelRecord) -> str | None:
+        """Re-simulate the stored model on the current windows.
+
+        The model's recorded channel names bind it to the loaded series
+        (roles ignored); legacy exports fall back to the current roles.
+        Returns an error message, or ``None`` on success.  On failure the
+        parameters are still shown in the report (partial result).
+        """
         stack = self.win.stack
         try:
             spec = get_method(record.method)
             model = spec.rebuild(record.structure, record.params)
+            playback_series, notes = resolve_playback_series(
+                record.structure, self.win.series
+            )
             build = build_chunks(
-                self.win.series, self.win.model.effective(), self.win.pre,
+                playback_series, self.win.model.effective(), self.win.pre,
                 input_map=self.win.input_zone_map(),
             )
             sims = {
@@ -126,7 +138,7 @@ class SessionIO:
                 sims=sims,
                 params=model.params,
                 structure=record.structure,
-                warnings=list(build.warnings) + [
+                warnings=list(build.warnings) + notes + [
                     f"model replayed on {len(build.chunks)} window(s) of the "
                     "current data — metrics recomputed, not from the original fit"
                 ],
@@ -140,6 +152,7 @@ class SessionIO:
                     continue
                 for j, out in enumerate(chunk.outputs):
                     stack.overlay_segment(out, chunk.t, sim[:, j])
+            return None
         except Exception as exc:  # noqa: BLE001 - partial session is still useful
             LOG.warning("model replay failed: %s", exc)
             self.win.status(f"model replay failed ({exc}) — parameters shown in report only")
@@ -155,3 +168,4 @@ class SessionIO:
                 structure=record.structure,
             )
             self.win.report_dock.show_result(partial)
+            return str(exc)
