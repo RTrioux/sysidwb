@@ -131,6 +131,20 @@ def build_actions(win) -> dict[str, QAction]:
     )
     act["theme"].setChecked(preferences.current().theme == "dark")
     act["theme"].toggled.connect(win._toggle_theme)
+    act["add_cursor"] = make_action(
+        win, "Add &cursor", win._add_cursor, shortcut="C",
+        tooltip="Add a vertical cursor across all panels showing each "
+                "signal's value there; drag the line to move it (C adds "
+                "at the view center, right-click adds where you clicked).",
+    )
+    act["remove_cursor"] = make_action(
+        win, "&Remove nearest cursor", win._remove_cursor,
+        tooltip="Remove the cursor closest to the right-click (or view center)",
+    )
+    act["clear_cursors"] = make_action(
+        win, "Clear &all cursors", win._clear_cursors,
+        tooltip="Remove every vertical cursor",
+    )
     QShortcut(QKeySequence("Del"), win).activated.connect(win._remove_selected)
 
     # the tools are mutually exclusive but each stays independently
@@ -175,7 +189,8 @@ def build_actions(win) -> dict[str, QAction]:
             act["select_window"], act["select_test_window"], act["zoom_in"],
             act["zoom_out"],
             act["zoom_in_y"], act["zoom_out_y"], act["fit_y"],
-            act["reset_zoom"], act["add_panel"], act["remove_panel"], act["theme"], "-",
+            act["reset_zoom"], act["add_panel"], act["remove_panel"], act["theme"],
+            "-", act["add_cursor"], act["remove_cursor"], act["clear_cursors"], "-",
             *[win.docks[name].toggleViewAction() for name in win.docks],
         ],
     )
@@ -266,6 +281,10 @@ def build_context_menu(win) -> QMenu:
     menu.addAction(win.act["zoom_out_y"])
     menu.addAction(win.act["fit_y"])
     menu.addAction(win.act["reset_zoom"])
+    menu.addSeparator()
+    menu.addAction(win.act["add_cursor"])
+    menu.addAction(win.act["remove_cursor"])
+    menu.addAction(win.act["clear_cursors"])
     menu.addSeparator()
     menu.addAction(win.act["preferences"])
     return menu

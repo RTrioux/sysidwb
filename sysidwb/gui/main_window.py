@@ -229,6 +229,30 @@ class MainWindow(QMainWindow):
         else:
             self.status("Select a window first (click a region or a table row).")
 
+    # ----------------------------------------------------------------- cursors
+    def _add_cursor(self) -> None:
+        """Context menu / C: add a vertical data cursor (readouts on all panels)."""
+        x = self.stack.menu_x() or self.stack.view_center_x()
+        if x is None:
+            self.status("Import data first — cursors read the plotted signals.")
+            return
+        self.stack.cursors.add(x)
+        self.status(
+            "cursor added — drag the line on any panel to move it everywhere "
+            "(right-click to remove)"
+        )
+
+    def _remove_cursor(self) -> None:
+        x = self.stack.menu_x() or self.stack.view_center_x()
+        if x is None or not self.stack.cursors.remove_nearest(x):
+            self.status("No cursor to remove — add one with C or the right-click menu.")
+        else:
+            self.status("cursor removed")
+
+    def _clear_cursors(self) -> None:
+        n = self.stack.cursors.clear()
+        self.status("cursors cleared" if n else "no cursor to clear")
+
     def _toggle_selected_kind(self) -> None:
         """Context menu (plot/table): flip the selected window's kind."""
         sel = self.model.selected()

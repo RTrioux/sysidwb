@@ -81,10 +81,15 @@ class DrawViewBox(pg.ViewBox):
         self._zoom_x0 = 0.0
         self.cursor_mode: Qt.CursorShape | None = None  # restored by hover exits
         self.context_menu = None  # project-specific menu (replaces pyqtgraph's)
+        self.menu_x: float | None = None  # data x of the last right-click
 
     def raiseContextMenu(self, ev):  # noqa: N802 (pyqtgraph API)
         """Pop the project menu instead of pyqtgraph's default viewbox menu."""
         if self.context_menu is not None:
+            try:
+                self.menu_x = float(self.mapSceneToView(ev.scenePos()).x())
+            except (TypeError, ValueError):
+                self.menu_x = None
             self.context_menu.popup(ev.screenPos().toPoint())
 
     # ------------------------------------------------------------------ wheel

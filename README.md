@@ -72,7 +72,14 @@ pandas-HDF5 import).
      go back to "not plotted" (re-assign them in the *Panel* column of the
      Signals & roles dock, which always lists every panel).
    Right-clicking a plot opens the project context menu (run identification,
-   add/remove window, zoom tools, preferences) instead of pyqtgraph's menu.
+   add/remove window, zoom tools, cursors, preferences) instead of
+   pyqtgraph's menu.
+   **Data cursors** (oscilloscope-style): press `C` (or right-click →
+   *Add cursor*) to drop a vertical dashed line across **all** panels;
+   each panel shows the ZOH value of its plotted series along the line
+   (`name: value unit`, colored per series). Drag the line on any panel
+   — it moves on every panel and the readouts follow. Right-click →
+   *Remove nearest cursor* / *Clear all cursors* (also in the View menu).
 5. **Identification → Run identification** (`F5`): windows are cut and resampled
    (ZOH) on a uniform grid, the model is fitted by output-error minimization in a
    worker thread — a **progress dialog appears immediately** and updates at every

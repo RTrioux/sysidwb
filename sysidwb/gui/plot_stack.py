@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import QScrollArea, QVBoxLayout, QWidget
 
 from sysidwb.core.preferences import current as current_prefs
 from sysidwb.core.series import TimeSeries
+from sysidwb.gui.cursors import CursorManager
 from sysidwb.gui.interactions import TimeAxisItem, WheelToScrollFilter
 from sysidwb.gui.panel import Panel
 
@@ -41,6 +42,7 @@ class PlotStack(QWidget):
         self._zoom_mode = False
         self._context_menu = None
         self._overlays: dict[str, list[tuple[np.ndarray, np.ndarray]]] = {}
+        self.cursors = CursorManager(self)
         self._container = QWidget()
         self._layout = QVBoxLayout(self._container)
         self._layout.setContentsMargins(0, 0, 0, 0)
@@ -73,6 +75,8 @@ class PlotStack(QWidget):
         vb.sig_zoom_click.connect(self.sig_zoom_click)
         vb.sig_deselect.connect(self.sig_deselect)
         self._apply_modes(panel)
+        self.cursors.attach_panel(panel)
+        panel.viewbox.sigYRangeChanged.connect(lambda *a: self.cursors.refresh())
         self.panels_changed.emit()
         return panel
 
@@ -82,6 +86,7 @@ class PlotStack(QWidget):
             return []
         panel = self.panels.pop()
         names = [n for n in panel.curves if not n.startswith("__overlay__")]
+        self.cursors.detach_panel(panel)
         panel.widget.setParent(None)
         panel.widget.deleteLater()
         self.panels_changed.emit()
@@ -99,9 +104,24 @@ class PlotStack(QWidget):
             panel.set_cursor(None)
 
     def remove_all_panels(self) -> None:
+        self.cursors.clear()
         for panel in self.panels:
             panel.widget.setParent(None)
         self.panels.clear()
+
+    def menu_x(self) -> float | None:
+        """Time coordinate of the last right-click (None if never raised)."""
+        for panel in self.panels:
+            if panel.viewbox.menu_x is not None:
+                return panel.viewbox.menu_x
+        return None
+
+    def view_center_x(self) -> float | None:
+        """Center of the current X range (None when no panel)."""
+        if not self.panels:
+            return None
+        start, end = self.panels[0].viewbox.viewRange()[0]
+        return (start + end) / 2.0
 
     def panel_index(self, name: str) -> int | None:
         for i, panel in enumerate(self.panels):
@@ -128,11 +148,13 @@ class PlotStack(QWidget):
     def remove_series(self, name: str) -> None:
         for panel in self.panels:
             panel.remove_series(name)
+        self.cursors.refresh()
 
     def rename_series(self, series: TimeSeries) -> None:
         idx = self.panel_index(series.name)
         if idx is not None:
             self.panels[idx].add_series(series)
+        self.cursors.refresh()
 
     # ------------------------------------------------------------------- view
     def reset_zoom(self, x_range: tuple[float, float]) -> None:

@@ -93,6 +93,11 @@ class TimeSeries:
         out[valid] = self.v[idx[valid]]
         return out
 
+    def value_at(self, t: float) -> float | None:
+        """Zero-order-hold value at one time (``None`` before the first sample)."""
+        idx = int(np.searchsorted(self.t, t, side="right")) - 1
+        return float(self.v[idx]) if idx >= 0 else None
+
     def stairs(self, x_end: float | None = None) -> tuple[np.ndarray, np.ndarray]:
         """Return ``(x, y)`` step arrays for ZOH (staircase) display.
 

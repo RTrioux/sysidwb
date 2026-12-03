@@ -40,11 +40,20 @@ class Panel:
 
     # ------------------------------------------------------------------ curves
     def add_series(self, series: TimeSeries) -> None:
-        """Draw the series as ZOH stairs (color/width from preferences)."""
+        """Draw the series as ZOH stairs (color/width from preferences).
+
+        A series keeps the color it first received across re-plots (role
+        changes, preference refreshes); the palette index counts only
+        *signal* curves — model overlays (``__overlay__*``) never shift it.
+        """
+        prior = self._colors.get(series.name)
         if series.name in self.curves:
             self.remove_series(series.name)
         prefs = current()
-        hexcolor = prefs.curve_colors[len(self.curves) % len(prefs.curve_colors)]
+        n_signals = sum(1 for k in self.curves if not k.startswith("__"))
+        hexcolor = prior or prefs.curve_colors[
+            n_signals % len(prefs.curve_colors)
+        ]
         x, y = series.stairs()
         curve = self.item.plot(
             x, y, pen=pg.mkPen(hexcolor, width=prefs.line_width),

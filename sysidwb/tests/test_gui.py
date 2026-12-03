@@ -1171,3 +1171,75 @@ def test_f6_reports_failure_honestly(qt_app, tmp_path, monkeypatch):
     assert "simulation failed" in win.statusBar().currentMessage()
     assert win.stack._overlays == {}
     assert not (win.report_dock._result and win.report_dock._result.sims)
+
+
+def test_role_change_keeps_series_color(qt_app):
+    """Re-roling a plotted output keeps its color (overlay must not shift it)."""
+    win = _make_window(qt_app)
+    win.apply_import(_mini_import())
+    panel = win.stack.panels[0]
+    before = panel.color_of("temp").lower()
+
+    # identification overlay on the same panel (adds a __overlay__ curve)
+    t = win.series[0].t
+    win.stack.overlay_segment("temp", t, 18 + 0.05 * np.arange(t.size))
+    assert before == "#4e79a7"  # first palette color
+
+    # user re-roles the output as disturbance
+    win._on_role_changed("temp", Role.DISTURBANCE)
+    assert panel.color_of("temp").lower() == before
+
+
+def test_value_at_zoh():
+    t = np.array([0.0, 10.0, 20.0])
+    s = TimeSeries("s", t, np.array([1.0, 2.0, 3.0]), "W")
+    assert s.value_at(-1.0) is None  # before the first sample
+    assert s.value_at(0.0) == 1.0
+    assert s.value_at(5.0) == 1.0  # held
+    assert s.value_at(10.0) == 2.0
+    assert s.value_at(25.0) == 3.0  # held past the end
+
+
+def test_cursors_add_move_remove(qt_app):
+    win = _make_window(qt_app)
+    win.apply_import(_mini_import())
+    t = win.series[0].t
+    x = float(t[5])
+
+    win._add_cursor()  # menu_x None -> view center
+    assert len(win.stack.cursors.cursors) == 1
+    win._clear_cursors()
+
+    win.stack.cursors.add(x)
+    cursor = win.stack.cursors.cursors[0]
+    # one line + one readout per panel
+    assert len(cursor.lines) == len(win.stack.panels) == 3
+    label = cursor.labels[id(win.stack.panels[0])]
+    assert "temp" in label.toHtml() and "°C" in label.toHtml()
+
+    # dragging the line on one panel moves it everywhere + updates readouts
+    line = next(iter(cursor.lines.values()))
+    line.setPos(float(t[10]))
+    assert all(ln.value() == float(t[10]) for ln in cursor.lines.values())
+    assert cursor.x == float(t[10])
+
+    # removal picks the nearest cursor
+    win.stack.cursors.add(float(t[20]))
+    assert win.stack.cursors.remove_nearest(float(t[21]))
+    assert win.stack.cursors.positions() == [float(t[10])]
+    assert win.stack.cursors.remove_nearest(0.0)
+    assert win.stack.cursors.positions() == []
+    assert not win.stack.cursors.remove_nearest(0.0)
+
+
+def test_cursor_follows_panel_changes(qt_app):
+    win = _make_window(qt_app)
+    win.apply_import(_mini_import())
+    x = float(win.series[0].t[5])
+    win.stack.cursors.add(x)
+    # a new panel shows the cursor too
+    win.stack.add_panel()
+    assert len(win.stack.cursors.cursors[0].lines) == 4
+    # removing the panel detaches it
+    win.stack.remove_last_panel()
+    assert len(win.stack.cursors.cursors[0].lines) == 3
