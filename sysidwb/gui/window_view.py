@@ -5,6 +5,7 @@ from __future__ import annotations
 import pyqtgraph as pg
 from PyQt6.QtCore import QObject
 
+from sysidwb.gui.panel import Panel
 from sysidwb.gui.plot_stack import PlotStack
 from sysidwb.gui.window_manager import GWindow, WindowsModel
 from sysidwb.gui.window_region import BRUSH, BRUSH_TEST, HOVER, WindowRegion
@@ -12,13 +13,22 @@ from sysidwb.gui.window_region import BRUSH, BRUSH_TEST, HOVER, WindowRegion
 __all__ = ["WindowOverlay"]
 
 class WindowOverlay(QObject):
-    """Kept in sync between the :class:`WindowsModel` and every panel."""
+    """Kept in sync between the :class:`WindowsModel` and every panel.
+
+    Copies are ``(panel, region)`` pairs keyed by window id.  Pruning is
+    identity-based (``panel in stack.panels``), never index-based: panels
+    can be wholesale destroyed and rebuilt (``remove_all_panels`` on
+    every re-import), which kills their Qt scenes — and every region
+    inside — behind this overlay's back.  A dead wrapper must simply be
+    dropped, never touched.
+    """
 
     def __init__(self, stack: PlotStack, model: WindowsModel, parent: QObject | None = None):
         super().__init__(parent)
         self._stack = stack
         self._model = model
-        self._regions: dict[int, list[WindowRegion]] = {}
+        # wid -> [(panel, region), ...] — one copy per live panel
+        self._regions: dict[int, list[tuple[Panel, WindowRegion]]] = {}
         self._temp: list[pg.LinearRegionItem] = []
         model.sig_windows_changed.connect(self.sync_windows)
         model.sig_selection_changed.connect(self._on_selection)
@@ -40,9 +50,9 @@ class WindowOverlay(QObject):
                 if wid not in wanted:
                     self._remove_regions(wid)
             for wid, w in wanted.items():
-                self._trim_regions(wid)
+                self._prune_regions(wid)
                 self._ensure_regions(wid)
-                for region in self._regions[wid]:
+                for _panel, region in self._regions[wid]:
                     region.blockSignals(True)
                     region.setRegion((w.start, w.end))
                     region.set_kind(w.kind)
@@ -52,41 +62,43 @@ class WindowOverlay(QObject):
         finally:
             self._updating = False
 
-    def _trim_regions(self, wid: int) -> None:
-        """Drop region copies when panels were removed."""
-        copies = self._regions.get(wid, [])
-        while len(copies) > len(self._stack.panels):
-            region = copies.pop()
-            for panel in self._stack.panels:
-                if region in panel.item.items:
-                    panel.item.removeItem(region)
+    def _prune_regions(self, wid: int) -> None:
+        """Drop copies whose panel is gone.
+
+        No C++ call on the dropped entries: the removed panel, its scene
+        and the region it hosted are already destroyed — touching the
+        wrapper raises ``RuntimeError: wrapped C/C++ object deleted``.
+        """
+        live = self._stack.panels
+        self._regions[wid] = [e for e in self._regions.get(wid, []) if e[0] in live]
 
     def _ensure_regions(self, wid: int) -> None:
-        """Make sure window ``wid`` has one region copy per panel."""
+        """Give window ``wid`` one region copy on every panel missing one."""
         w = next(x for x in self._model.windows() if x.id == wid)
         copies = self._regions.setdefault(wid, [])
-        while len(copies) < len(self._stack.panels):
-            panel = self._stack.panels[len(copies)]
+        have = {id(panel) for panel, _ in copies}
+        for panel in self._stack.panels:
+            if id(panel) in have:
+                continue
             region = WindowRegion(wid, w.start, w.end, w.kind)
             region.sig_edge_changed.connect(self._on_region_moved)
             region.sig_edge_live.connect(self._on_region_live)
             region.sig_clicked.connect(self._model.select)
             panel.item.addItem(region)
-            copies.append(region)
+            copies.append((panel, region))
 
     def _on_region_live(self, wid: int, start: float, end: float) -> None:
         """During an edge drag: move every other panel's copy live (no commit)."""
-        for region in self._regions.get(wid, []):
+        for _panel, region in self._regions.get(wid, []):
             if region.getRegion() != (start, end):
                 region.blockSignals(True)
                 region.setRegion((start, end))
                 region.blockSignals(False)
 
     def _remove_regions(self, wid: int) -> None:
-        for region in self._regions.pop(wid, []):
-            for panel in self._stack.panels:
-                if region in panel.item.items:
-                    panel.item.removeItem(region)
+        for panel, region in self._regions.pop(wid, []):
+            if panel in self._stack.panels and region in panel.item.items:
+                panel.item.removeItem(region)
 
     def _on_region_moved(self, wid: int, start: float, end: float) -> None:
         if self._updating:
@@ -96,7 +108,7 @@ class WindowOverlay(QObject):
     def _on_selection(self, window: GWindow | None) -> None:
         selected_id = window.id if window else None
         for wid, copies in self._regions.items():
-            for region in copies:
+            for _panel, region in copies:
                 region.set_selected(wid == selected_id)
 
     # --------------------------------------------------------------- draw tool

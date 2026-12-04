@@ -104,10 +104,17 @@ class PlotStack(QWidget):
             panel.set_cursor(None)
 
     def remove_all_panels(self) -> None:
+        """Destroy every panel (the Qt scenes die with their widgets).
+
+        Emits :attr:`panels_changed` so the window overlay prunes its
+        region copies *before* the deferred deletions make their C++
+        objects unreachable behind stale Python wrappers.
+        """
         self.cursors.clear()
         for panel in self.panels:
             panel.widget.setParent(None)
         self.panels.clear()
+        self.panels_changed.emit()
 
     def menu_x(self) -> float | None:
         """Time coordinate of the last right-click (None if never raised)."""

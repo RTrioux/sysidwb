@@ -50,7 +50,7 @@ def test_overlay_regions_follow_windows(qt_app):
     copies = next(iter(win.overlay._regions.values()))
     assert len(copies) == len(win.stack.panels)  # one per panel
     # regions are edge-resizable only: interior drags must pan the signals
-    region = copies[0]
+    region = copies[0][1]  # (panel, region) pair
     assert region.movable is False
     start, end = region.getRegion()
     assert region.edge_at((start + end) / 2) is None  # interior
@@ -233,7 +233,7 @@ def test_edge_grab_from_outside(qt_app):
     win.model.add(t0 + 0.3 * span, t0 + 0.7 * span)
     QApplication.processEvents()
     w = win.model.windows()[0]
-    region = win.overlay._regions[w.id][0]
+    region = win.overlay._regions[w.id][0][1]
     # padded bounding rect extends past the edge by the grab pad
     pad = region._pad_data()
     assert pad > 0
@@ -259,8 +259,8 @@ def test_live_resize_syncs_all_panels(qt_app):
     assert len(copies) == len(win.stack.panels)
     # simulate the live signal emitted during a drag
     new_bounds = (t0 + 0.1 * span, t0 + 0.7 * span)
-    copies[0].sig_edge_live.emit(wid, *new_bounds)
-    for region in copies:
+    copies[0][1].sig_edge_live.emit(wid, *new_bounds)
+    for _panel, region in copies:
         assert region.getRegion() == new_bounds
     # the live path must not touch the undo stack (commit happens on release)
     assert win.model.windows()[0].as_window.start != new_bounds[0]
@@ -470,7 +470,7 @@ def test_window_kinds_flow(qt_app):
     assert win.window_dock._table.item(0, kinds_col).foreground().color() == QColor(
         TESTING_COLOR
     )
-    assert all(r.kind == "testing" for r in win.overlay._regions[wid])
+    assert all(r[1].kind == "testing" for r in win.overlay._regions[wid])
     # context-menu action flips the selected window back
     win.model.select(wid)
     win.act["toggle_kind"].setText("Mark as identification")  # as aboutToShow would
@@ -525,3 +525,35 @@ def test_kinds_survive_overlap_and_resize(qt_app):
     assert (window.start, window.end) == (t0 + 1200, t0 + 3000)
 
 
+
+
+def test_reimport_prunes_dead_region_copies(qt_app):
+    """Wholesale panel rebuild must not leave dead WindowRegion wrappers.
+
+    Regression: apply_import() calls remove_all_panels(), which destroys
+    the panels' Qt scenes and every WindowRegion in them; the overlay's
+    index-based trim then kept one dead copy and crashed with
+    "wrapped C/C++ object has been deleted" on the next sync.
+    """
+    win = _make_window(qt_app)
+    win.apply_import(_mini_import())
+    t0 = win.series[0].t_start
+    span = win.series[0].t_end - t0
+    win.model.add(t0 + 0.2 * span, t0 + 0.6 * span)
+    wid = win.model.windows()[0].id
+    assert len(win.overlay._regions[wid]) == 3  # one copy per panel
+
+    # rebuild the panels while the window still exists (apply_import path)
+    win.stack.remove_all_panels()
+    win.stack.add_panel()  # panels_changed -> sync_windows with the old window
+    copies = win.overlay._regions[wid]
+    live = {id(p) for p in win.stack.panels}
+    assert len(copies) == 1
+    assert id(copies[0][0]) in live  # (panel, region) pair, panel alive
+
+    # the previously-crashing call must now be safe
+    win.overlay.sync_windows(win.model.windows())
+
+    # and the full re-import flow leaves a clean overlay
+    win.apply_import(_mini_import())
+    assert win.overlay._regions == {}  # windows cleared, no stale copies
